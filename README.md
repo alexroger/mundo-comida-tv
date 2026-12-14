@@ -12,6 +12,10 @@ Panel en español para cinco pantallas. La Juana tiene dos LG 65UT80006LA horizo
 
 La aplicación prepara SQLite y las tablas en el primer inicio. Las sesiones de administración y los códigos temporales se guardan en memoria. Al reiniciar el servidor hay que iniciar sesión de nuevo. Los vínculos ya establecidos se guardan en SQLite mediante huellas de las credenciales de los reproductores.
 
+## Acceso de la oficina
+
+El único usuario es `oficina.central`. La contraseña inicial es la variable privada `MC_PASSWORD`. Se puede cambiar en **Locales → Mi cuenta**. El servidor guarda un hash scrypt con sal aleatoria en SQLite. El cambio cierra las sesiones de administración sin desvincular las pantallas. Para recuperar el acceso, cambia la variable en Hostinger a un valor nuevo y reinicia el proceso. Mientras la variable permanezca igual, se conservará la contraseña cambiada desde el panel.
+
 ## Conectar una pantalla
 
 1. Con el servidor publicado, abre la aplicación de TV y confirma `https://gestiontv.bebyte.net`. También puedes abrir `https://gestiontv.bebyte.net/tv` en el navegador de la TV. Pulsa OK para solicitar pantalla completa.

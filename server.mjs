@@ -1,6 +1,6 @@
 import {storage} from './storage.mjs'
 import fs from 'node:fs'
-import {randomBytes,randomInt,createHash,timingSafeEqual} from 'node:crypto'
+import {scryptSync,randomBytes,randomInt,createHash,timingSafeEqual} from 'node:crypto'
 import {dirname,join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {Readable,Transform} from 'node:stream'
@@ -42,6 +42,19 @@ export function application({dir,password,secure=false}){
  let viewingUntil=0
  const defaults=()=>({volume:35,muted:true,paused:false,restart:0,version:0})
  const sqlite=storage(dir,seed),health=sqlite.health
+ const initSalt='mundo-comida-tv/init/v1'
+ const stretch=(value,salt)=>scryptSync(value,salt,64).toString('hex')
+ const initialHash=stretch(password,initSalt)
+ function setPass(value){
+  const salt=token()
+  sqlite.setPassword(initialHash,salt,stretch(value,salt))
+ }
+ if(sqlite.account()?.inicio!==initialHash)setPass(password)
+ function matches(value){
+  if(!text(value,256))return false
+  const row=sqlite.account()
+  return timingSafeEqual(Buffer.from(stretch(value,row.sal)),Buffer.from(row.hash))
+ }
  let state=sqlite.state
  function save(s){sqlite.persist(s,s.rev===state.rev?'Vinculación':'Edición');state=s}
  const cookie=(k,v,age)=>k+'='+v+'; Path=/; Max-Age='+age+'; HttpOnly; SameSite=Strict'+(secure?'; Secure':'')
@@ -80,7 +93,7 @@ export function application({dir,password,secure=false}){
   if(p==='/mundo-comida.png'||/^\/poster[0-5]\.svg$/.test(p))return serveFile(req,join(pub,p.slice(1)),p.endsWith('png')?'image/png':'image/svg+xml')
   if(p==='/api/login'&&post){
    limit(8);const b=await body()
-   need(typeof b.password==='string'&&timingSafeEqual(Buffer.from(digest(b.password)),Buffer.from(digest(password))),'Contraseña incorrecta',401)
+   need(matches(b.password)&&b.user==='oficina.central','Usuario o contraseña incorrectos',401)
    const k=token();sessions.set(k,now+43200000);return json({},cookie('mc',k,43200))
   }
   if(p==='/api/poll'&&post){
@@ -110,6 +123,15 @@ export function application({dir,password,secure=false}){
    return serveFile(req,join(dir,name),fs.readFileSync(join(dir,name+'.type'),'utf8'))
   }
   need(admin,'Inicia sesión',401)
+  if(p==='/api/password'&&post){
+   limit(6)
+   const b=await body()
+   need(matches(b.current),'Contraseña actual incorrecta',403)
+   need(text(b.next,128)&&b.next.trim().length>=12&&b.next!==b.current,'Elige una nueva contraseña de 12 a 128 caracteres.')
+   setPass(b.next)
+   sessions.clear()
+   return json({},cookie('mc','',0))
+  }
   if(p==='/api/control'&&post){
    const b=await body(),id=b.id
    need(db.tvs.some(t=>t.id===id)&&state.devices[id],'Vincula la pantalla antes de usar el mando.')
