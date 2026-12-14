@@ -60,3 +60,7 @@ Usa Node 24. Ejecuta `npm install` y `npm test`. Para una sesión local privada 
 Cada pantalla vinculada dispone de **Mando** para pausar, reanudar, reiniciar la secuencia, silenciar y ajustar el volumen de los vídeos. El audio empieza silenciado. En algunos navegadores se necesita pulsar OK en el televisor para oírlo. Los ajustes se conservan en SQLite.
 
 Mientras la oficina consulta las pantallas, el reproductor envía una captura reducida de sus imágenes y vídeos cada pocos segundos. Se conserva en memoria la más reciente y deja de mostrarse cuando caduca. No se utiliza la cámara, el micrófono ni la captura de otras entradas. La tarjeta indica «Contenido previsto» hasta recibir una imagen. Comprueba la hora de la captura y la confirmación de los ajustes. El estado de la conexión del reproductor no confirma que la pantalla física esté encendida.
+
+## Reloj y temperatura
+
+En **Locales → Configurar** elige la esquina de cada widget o déjalo desactivado. Si coinciden, se apilan. Puedes ajustar la opacidad del fondo entre el 15 y el 90 %. El reloj utiliza Europe/Madrid. La temperatura es una estimación horaria redondeada para Málaga, no una medición en el local. Datos de [MET Norway](https://api.met.no/weatherapi/locationforecast/2.0/documentation), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). El servidor comparte una caché entre pantallas y, si falta información reciente, el widget se oculta.

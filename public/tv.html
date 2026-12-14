@@ -21,6 +21,8 @@ function snapshot(){
     ctx.drawImage(node,x+(w-iw*scale)/2,y+(h-ih*scale)/2,iw*scale,ih*scale);ctx.restore();drawn=true
    }
   }
+  const overlayCanvas=root.querySelector('.malagaOverlay')
+  if(overlayCanvas)ctx.drawImage(overlayCanvas,0,0,root.clientWidth,root.clientHeight)
   return drawn?canvas.toDataURL('image/jpeg',.65):null
  }catch{return null}
 }

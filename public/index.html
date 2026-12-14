@@ -75,6 +75,61 @@ function stageHTML(p,editing=false){
  return '<div class="zone">'+(m?thumb(m).replace(' src=', ' style="object-fit:'+(z.fill?'cover':'contain')+'" src='):'<em>—</em>')+(editing?'<button class="pick '+(i===zi?'sel':'')+'" onclick="zoneSelect('+i+')"><strong>'+(i+1)+'</strong></button>':'')+'</div>'}).join('')+'</div>'
 }
 // PLAYER START
+function malagaTime(d=new Date()){
+ return new Intl.DateTimeFormat('es-ES',{timeZone:'Europe/Madrid',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(d)
+}
+function overlay(root,options,example=false){
+ const w=options||{}
+ if(!w.clock&&!w.temperature)return ()=>{}
+ const canvas=document.createElement('canvas')
+ canvas.className='malagaOverlay';canvas.style.cssText='position:absolute;width:100%;height:100%;inset:0;pointer-events:none;z-index:4'
+ root.append(canvas)
+ const ctx=canvas.getContext('2d')
+ let weather=null,alive=true,cache=''
+ function draw(){
+  if(!alive)return
+  const portrait=root.clientHeight>root.clientWidth
+  const temp=weather&&Math.abs(Date.now()-weather.time)<5400000?weather.value:null
+  const now=malagaTime(),key=[portrait,temp,now].join('|')
+  if(cache===key)return
+  cache=key
+  const width=canvas.width=portrait?1080:1920,height=canvas.height=portrait?1920:1080
+  ctx.textBaseline='middle'
+  const used={}
+  function badge(corner,value,credit){
+   if(!corner)return
+   const other=used[corner]||0
+   ctx.font='600 43px Arial, sans-serif'
+   const bw=Math.max(162,Math.ceil(ctx.measureText(value).width)+54),bh=credit?104:80
+   const x=corner[1]==='l'?38:width-38-bw,y=corner[0]==='t'?38+other:height-38-bh-other
+   used[corner]=other+bh+12
+   ctx.fillStyle='rgba(8,28,34,'+(w.opacity/100)+')'
+   ctx.beginPath()
+   if(ctx.roundRect)ctx.roundRect(x,y,bw,bh,20);else ctx.rect(x,y,bw,bh)
+   ctx.fill()
+   ctx.textAlign='center';ctx.fillStyle='#fff';ctx.shadowColor='#0009';ctx.shadowBlur=5
+   ctx.fillText(value,x+bw/2,y+41)
+   if(credit){ctx.font='19px Arial, sans-serif';ctx.fillStyle='#f0f3f5';ctx.fillText(credit,x+bw/2,y+80)}
+   ctx.shadowBlur=0
+  }
+  badge(w.clock,now)
+  if(temp!==null||example)badge(w.temperature,'Málaga  '+(temp===null?'—':temp)+' °C',temp===null?'Vista previa':'MET Norway · CC BY 4.0')
+ }
+ async function update(){
+  try{
+   const r=await fetch('/api/weather',{cache:'no-store'})
+   if(r.ok)weather=await r.json()
+  }catch{}
+  draw()
+ }
+ draw()
+ const clock=setInterval(draw,3000)
+ let weatherTimer
+ if(w.temperature&&location.protocol!=='file:'){update();weatherTimer=setInterval(update,600000)}
+ return ()=>{alive=false;clearInterval(clock);clearInterval(weatherTimer);canvas.remove()}
+}
+
+
 function playback(root,p,lookup,fail=()=>{}){
  let alive=true,delays=new Set(),control={muted:true,volume:35,paused:false},blocked=false
  const lanes=[]
@@ -126,7 +181,8 @@ function playback(root,p,lookup,fail=()=>{}){
   }
   go(0)
  })
- const dispose=()=>{alive=false;delays.forEach(clearTimeout);split.querySelectorAll('video').forEach(v=>{v.pause();v.removeAttribute('src');v.load()});split.remove()}
+ const cleanOverlay=overlay(root,p.widgets)
+ const dispose=()=>{cleanOverlay();alive=false;delays.forEach(clearTimeout);split.querySelectorAll('video').forEach(v=>{v.pause();v.removeAttribute('src');v.load()});split.remove()}
  dispose.set=next=>{const before=control.paused;control=next;blocked=false;lanes.forEach(f=>f(before))}
  dispose.blocked=()=>blocked
  return dispose
@@ -139,7 +195,7 @@ function full(){const s=$('#screen');if(s.requestFullscreen)s.requestFullscreen(
 function preview(id){
  const t=tv(id),p=active(t)
  box(label(t),'<div class="'+(t.rotation?'portraitBox':'')+'"><div id="screen" class="stage '+(t.rotation?'portrait':'')+'"></div></div><div class="row">'+btn('zoom','Pantalla completa','full()')+btn('edit','Editar secuencia','editor(\''+id+'\')','primary')+'</div>',true)
- play($('#screen'),p)
+ play($('#screen'),{...p,widgets:t.widgets})
 }
 let monitors={},remoteId=null,checking=false
 function recent(v){return v&&v.at&&Date.now()-v.at<16000}
@@ -209,20 +265,36 @@ function render(){
  const top='<div class="bar"><div class="filters">'+['Todas',...places].map((n,i)=>btn('',n+' <span>'+db.tvs.filter(t=>!i||t.place===i-1).length+'</span>','filter='+(i-1)+';render()',filter===i-1?'chosen':'')).join('')+'</div>'+(SERVER?btn('link','Vincular TV','pair()'):'<span class="flag">Demo local · sin conexión a las TV</span>')+'</div>'
  if(tab===0)main.innerHTML=head('Pantallas',db.tvs.length+' pantallas en '+places.length+' locales'+(SERVER?' · Estado del reproductor':' · Oficina central'),add+publish)+top+'<div class="grid">'+db.tvs.filter(t=>filter<0||t.place===filter).map(t=>{
  const p=active(t),n=p.zones.reduce((s,z)=>s+z.items.length,0),m=byId(p.zones[0]?.items[0]?.id),arg="&#39;"+t.id+"&#39;"
- return '<article class="card"><div class="title"><h3>'+esc(places[t.place])+' <span>'+esc(t.name)+'</span></h3>'+playerStatus(t)+'</div><button class="preview '+(t.rotation?'portraitCard':'')+'" aria-label="Previsualizar '+esc(label(t))+'" onclick="preview('+arg+')">'+stageHTML(p)+(SERVER?'<img hidden id="feed'+t.id+'" alt="Captura del reproductor"><span class="feedTag" id="tag'+t.id+'">Contenido previsto</span>':'')+'<span class="zoom">'+ic('zoom')+'</span></button><div class="foot"><div class="grow"><b class="ellipsis">'+(p!==t?'Programada · ':'')+esc(p.title||m?.name||'Sin contenido')+'</b><small>'+p.layout.length+' zona'+(p.layout.length>1?'s':'')+' · '+n+' archivo'+(n!==1?'s':'')+' · '+(t.rotation?'Vertical':'Horizontal')+'</small></div>'+ (SERVER&&health[t.id]?btn('','Mando','openRemote('+arg+')','primary'):'')+btn('edit','Editar','editor('+arg+')')+btn('tv','','settings('+arg+')','icon ghost','Configurar pantalla')+'</div></article>'}).join('')+'</div>'
+ return '<article class="card"><div class="title"><h3>'+esc(places[t.place])+' <span>'+esc(t.name)+'</span></h3>'+playerStatus(t)+'</div><button class="preview '+(t.rotation?'portraitCard':'')+'" aria-label="Previsualizar '+esc(label(t))+'" onclick="preview('+arg+')">'+stageHTML(p)+(SERVER?'<img hidden id="feed'+t.id+'" alt="Captura del reproductor"><span class="feedTag" id="tag'+t.id+'">Contenido previsto</span>':'')+'<span class="zoom">'+ic('zoom')+'</span></button><div class="foot"><div class="grow"><b class="ellipsis">'+(p!==t?'Programada · ':'')+esc(p.title||m?.name||'Sin contenido')+'</b><small>'+p.layout.length+' zona'+(p.layout.length>1?'s':'')+' · '+n+' archivo'+(n!==1?'s':'')+' · '+(t.rotation?'Vertical':'Horizontal')+'</small></div>'+ (SERVER&&health[t.id]?btn('','Mando','openRemote('+arg+')','primary'):'')+btn('edit','Editar','editor('+arg+')')+btn('tv','','settings('+arg+')','icon ghost','Configurar pantalla y widgets')+'</div></article>'}).join('')+'</div>'
  if(tab===1)main.innerHTML=head('Biblioteca','Imágenes y vídeos para tus secuencias',btn('media','Crear cartel','posterBox()')+add+publish)+'<div class="grid">'+[...db.media].reverse().map(m=>'<div class="card"><div class="preview">'+thumb(m)+'</div><div class="foot"><div class="grow"><b class="ellipsis">'+esc(m.name)+'</b><small>'+(m.url?.startsWith('poster')?'Ejemplo':m.type==='image'?'Imagen':'Vídeo')+'</small></div>'+btn('plus','Usar','editor(null,&#39;'+m.id+'&#39;)')+(!m.id.startsWith('m')?btn('del','','removeMedia(&#39;'+m.id+'&#39;)','icon ghost danger','Eliminar'):'')+'</div></div>').join('')+'</div>'
  if(tab===2)main.innerHTML=head('Programación','Al terminar cada emisión vuelve la secuencia habitual. Horario del navegador.',publish)+'<div class="stack">'+(db.events.slice().sort((a,b)=>a.start-b.start).map(e=>'<article class="panel row"><div class="grow"><h3>'+esc(e.title)+'</h3><p>'+date(e.start)+' – '+date(e.end)+'</p><small>'+e.ids.map(i=>esc(label(tv(i)))).join(', ')+'</small></div><span class="flag">'+(e.end<=Date.now()?'Finalizada':e.start>Date.now()?'Programada':'En curso')+'</span>'+btn('del','Quitar','removeEvent(&#39;'+e.id+'&#39;)','danger')+'</article>').join('')||'<div class="panel empty">No hay emisiones programadas. Crea una emisión y elige «Programar».</div>')+'</div>'
  if(tab===3)main.innerHTML=head('Locales','Configuración de las pantallas de cada establecimiento',SERVER?btn('link','Vincular TV','pair()','primary')+btn('','Mi cuenta','accountBox()')+btn('','Cerrar sesión','logout()'):'')+'<div class="stack">'+places.map((n,i)=>'<div class="panel stack"><h3>'+n+'</h3>'+db.tvs.filter(t=>t.place===i).map(t=>'<div class="row">'+ic('tv')+'<div class="grow"><b>'+esc(t.name)+'</b><small>'+esc(t.model||'Modelo por confirmar')+' · '+(t.rotation?'Vertical':'Horizontal')+'</small></div>'+playerStatus(t)+btn('edit','Configurar','settings(&#39;'+t.id+'&#39;)')+'</div>').join('')+'</div>').join('')+'</div>'
 }
+function widgetForm(t){
+ const w=t.widgets||{opacity:62}
+ const position=(id,title,selected)=>'<label>'+title+'<select id="'+id+'" onchange="previewWidgets()">'+[['','Desactivado'],['tl','Superior izquierda'],['tr','Superior derecha'],['bl','Inferior izquierda'],['br','Inferior derecha']].map(([value,label])=>'<option value="'+value+'" '+(value===selected?'selected':'')+'>'+label+'</option>').join('')+'</select></label>'
+ return '<div class="line"></div><h3>Widgets de Málaga</h3><div class="checks">'+position('clockWidget','Reloj',w.clock)+position('tempWidget','Temperatura',w.temperature)+'</div><label>Opacidad del fondo <output id="opacityNumber">'+w.opacity+' %</output><input type="range" id="widgetAlpha" min="15" max="90" value="'+w.opacity+'" oninput="previewWidgets()" style="accent-color:#08685f"></label><div class="stage" id="widgetDemo">'+stageHTML(active(t))+'</div><small>Hora peninsular. Temperatura estimada por MET Norway, redondeada al grado más próximo (CC BY 4.0). Si no hay datos recientes, la TV oculta la temperatura.</small>'
+}
+function readWidgets(){return {clock:$('#clockWidget').value,temperature:$('#tempWidget').value,opacity:+$('#widgetAlpha').value}}
+function previewWidgets(){
+ const target=$('#widgetDemo')
+ if(!target||!target.append)return
+ stop()
+ const w=readWidgets()
+ $('#opacityNumber').textContent=w.opacity+' %'
+ stop=overlay(target,w,true)
+}
+
+
 function settings(id){
  const t=tv(id)
- box('Configurar pantalla','<label>Local<select id="place">'+places.map((n,i)=>'<option value="'+i+'" '+(i===t.place?'selected':'')+'>'+n+'</option>').join('')+'</select></label><label>Nombre<input maxlength="30" id="name" value="'+esc(t.name)+'"></label><label>Modelo y sistema<input id="model" maxlength="95" value="'+esc(t.model)+'"></label><label>Montaje físico<select id="rotation"><option value="0">Horizontal</option><option value="90">Vertical · giro de 90°</option><option value="-90">Vertical · giro de −90°</option></select></label><small>El giro se aplica a la salida del reproductor. Si el dispositivo ya gira la imagen, deja el giro en horizontal.</small>'+(SERVER&&health[id]?'<div class="notice">Última señal del reproductor · '+date(health[id].last)+' '+esc(health[id].error||'')+'</div>'+btn('link','Desvincular','unpair(&#39;'+id+'&#39;)','danger'):'')+btn('','Guardar','saveSettings(&#39;'+id+'&#39;)','primary'))
- $('#rotation').value=t.rotation
+ box('Configurar pantalla','<label>Local<select id="place">'+places.map((n,i)=>'<option value="'+i+'" '+(i===t.place?'selected':'')+'>'+n+'</option>').join('')+'</select></label><label>Nombre<input maxlength="30" id="name" value="'+esc(t.name)+'"></label><label>Modelo y sistema<input id="model" maxlength="95" value="'+esc(t.model)+'"></label><label>Montaje físico<select id="rotation"><option value="0">Horizontal</option><option value="90">Vertical · giro de 90°</option><option value="-90">Vertical · giro de −90°</option></select></label><small>El giro se aplica a la salida del reproductor. Si el dispositivo ya gira la imagen, deja el giro en horizontal.</small>'+widgetForm(t)+(SERVER&&health[id]?'<div class="notice">Última señal del reproductor · '+date(health[id].last)+' '+esc(health[id].error||'')+'</div>'+btn('link','Desvincular','unpair(&#39;'+id+'&#39;)','danger'):'')+btn('','Guardar','saveSettings(&#39;'+id+'&#39;)','primary'))
+ $('#rotation').value=t.rotation;previewWidgets()
 }
 function saveSettings(id){
  const name=$('#name').value.trim(),place=+$('#place').value,model=$('#model').value.trim(),rotation=+$('#rotation').value
  if(!name||db.tvs.some(t=>t.id!==id&&t.place===place&&t.name===name))return err(Error('Usa un nombre único en este local.'))
- run(()=>commit(d=>Object.assign(d.tvs.find(t=>t.id===id),{name,place,model,rotation}),'Pantalla guardada'))
+ run(()=>commit(d=>Object.assign(d.tvs.find(t=>t.id===id),{name,place,model,rotation,widgets:readWidgets()}),'Pantalla guardada'))
 }
 function removeEvent(id){if(confirm('¿Quitar esta emisión?'))run(()=>commit(d=>d.events=d.events.filter(e=>e.id!==id),'Programación actualizada'))}
 function removeMedia(id){
@@ -308,7 +380,7 @@ function tryPlay(){
  try{valid()}catch(e){return err(e)}
  const port=tv(targets[0])?.rotation
  box('Vista previa','<div class="'+(port?'portraitBox':'')+'"><div id="screen" class="stage '+(port?'portrait':'')+'"></div></div><div class="row">'+btn('edit','Volver al editor','studio()')+btn('zoom','Pantalla completa','full()')+'</div>',true)
- play($('#screen'),draft)
+ play($('#screen'),{...draft,widgets:tv(targets[0])?.widgets})
 }
 function destinations(){
  try{valid()}catch(e){return err(e)}

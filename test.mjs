@@ -36,7 +36,7 @@ test('Panel, emparejamiento, permisos, rangos, programación, copia y persistenc
   assert.equal((await request('/api/file/uvideo001',video,admin,{'content-type':'video/mp4'})).status,200)
   db.media.push({id:'uvideo001',url:'/media/uvideo001',type:'video',name:'Vídeo'})
   const zone={loop:true,fill:false,items:[{id:'m0',seconds:5},{id:'uvideo001',seconds:10},{id:'m2',seconds:7},{id:'uvideo001',seconds:10}]}
-  Object.assign(db.tvs[0],{layout:'12',axis:'x',zones:[zone,{loop:false,items:[{id:'m3',seconds:8}]}]})
+  Object.assign(db.tvs[0],{widgets:{clock:'br',temperature:'tr',opacity:60},layout:'12',axis:'x',zones:[zone,{loop:false,items:[{id:'m3',seconds:8}]}]})
   db.events.push({id:'eevento',ids:['s1'],start:Date.now()-4000,end:Date.now()+60000,title:'Hoy',layout:'111',axis:'y',zones:[zone,zone,zone]})
   assert.equal((await request('/api/state',{db,rev},admin)).status,200)
   assert.equal((await request('/api/state',{db,rev},admin)).status,409)
@@ -56,7 +56,7 @@ test('Panel, emparejamiento, permisos, rangos, programación, copia y persistenc
   assert.equal((await monitor()).applied,3)
   await cmd('restart')
   const plan=await poll(tv)
-  assert.equal(plan.watch,true)
+  assert.equal(plan.watch,true);assert.equal(plan.widgets.clock,'br');assert.equal(plan.widgets.opacity,60)
   assert.equal(plan.control.paused,false)
   assert.equal(plan.control.restart,1)
   assert.equal(plan.layout,'12');assert.deepEqual(plan.zones[0],zone)
@@ -130,4 +130,13 @@ test('El panel conectado muestra el mando y permite abrirlo',()=>{
  assert.match(main.innerHTML,/openRemote/);assert.match(main.innerHTML,/feed[s]0/)
  openRemote('s0');assert.match(modal.innerHTML,/volumeRemote/);assert.match(modal.innerHTML,/pauseRemote/)
  `,env)
+})
+
+test('Hora de Málaga, cambio estacional y caducidad de la previsión',async()=>{
+ const {hourly}=await import('./weather.mjs')
+ const time=vm.runInNewContext(page.split('// PLAYER START')[1].split('function overlay')[0]+';malagaTime',{})
+ assert.equal(time(new Date('2026-01-15T10:00:00Z')),'11:00')
+ assert.equal(time(new Date('2026-07-15T10:00:00Z')),'12:00')
+ const now=Date.now(),data={properties:{timeseries:[{time:new Date(now).toISOString(),data:{instant:{details:{air_temperature:19.8}}}}]}}
+ assert.equal(hourly(data,now).value,20);assert.equal(hourly(data,now+7200000),null)
 })

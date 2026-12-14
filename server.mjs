@@ -1,3 +1,4 @@
+import {weather} from './weather.mjs'
 import {storage} from './storage.mjs'
 import fs from 'node:fs'
 import {scryptSync,randomBytes,randomInt,createHash,timingSafeEqual} from 'node:crypto'
@@ -28,6 +29,7 @@ function validate(d,dir){
   ids.add(m.id)
  }
  for(const [i,t] of d.tvs.entries())need(t.id==='s'+i&&[0,1,2,3].includes(t.place)&&text(t.name,30)&&text(t.model,95)&&[0,90,-90].includes(t.rotation))
+ for(const {widgets:w} of d.tvs)if(w)need([w.clock,w.temperature].every(v=>['','tl','tr','bl','br'].includes(v))&&Number.isInteger(w.opacity)&&w.opacity>=15&&w.opacity<=90)
  for(const e of d.events)need(/^e[a-z0-9]+$/.test(e.id)&&Array.isArray(e.ids)&&e.ids.every(id=>d.tvs.some(t=>t.id===id))&&Number.isFinite(e.start)&&Number.isFinite(e.end)&&e.start<e.end)
  for(const p of [...d.tvs,...d.events]){
   need(['1','11','12','21','111'].includes(p.layout)&&['x','y'].includes(p.axis)&&p.zones.length===p.layout.length&&text(p.title??'',80))
@@ -87,6 +89,7 @@ export function application({dir,password,secure=false}){
    if(a.until<now){a.until=now+60000;a.n=0}
    attempts.set(k,a);need(++a.n<=max,'Espera un minuto',429)
   }
+  if(p==='/api/weather'){need(admin||id,'Acceso denegado',403);return json(await weather())}
   if(p==='/health')return json({ok:true})
   if(p==='/')return html(admin?main:read('login.html'))
   if(p==='/tv')return html(player)
@@ -114,7 +117,7 @@ export function application({dir,password,secure=false}){
    const t=db.tvs.find(t=>t.id===id)
    const active=[...db.events].reverse().find(e=>e.ids.includes(id)&&e.start<=now&&now<e.end)||t
    const used=new Set(active.zones.flatMap(z=>z.items.map(m=>m.id)))
-   return json({watch,control:sqlite.controls[id]||defaults(),layout:active.layout,axis:active.axis,zones:active.zones,rotation:t.rotation,media:db.media.filter(m=>used.has(m.id))})
+   return json({watch,widgets:t.widgets,control:sqlite.controls[id]||defaults(),layout:active.layout,axis:active.axis,zones:active.zones,rotation:t.rotation,media:db.media.filter(m=>used.has(m.id))})
   }
   if(p.startsWith('/media/')){
    const name=p.slice(7)
