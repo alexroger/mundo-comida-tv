@@ -246,3 +246,103 @@ test('Modelos y tamaños en ambas orientaciones sin salir de la pantalla',()=>{
   assert.ok(drawn.every(([x,y])=>x>=0&&y>=0&&x<canvas.width&&y<canvas.height))
  }
 })
+
+test('Inventario real por pantalla, órdenes sin conexión, retirada y cambio de aparato',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'mc-inventario-')),password=randomBytes(22).toString('hex')
+ const site='https://gestiontv.bebyte.net'
+ let handle=application({dir,password,secure:true})
+ const request=(path,body,cookie='')=>handle(new Request(new URL(path,site),{method:body?'POST':'GET',headers:{cookie,'x-mundo':'1'},body:body?JSON.stringify(body):undefined}))
+ const cookie=r=>r.headers.get('set-cookie').split(';')[0]
+ const login=async()=>cookie(await request('/api/login',{user:'oficina.central',password}))
+ let admin=await login()
+ async function pair(id){
+  const res=await request('/api/poll',{}),device=cookie(res)
+  assert.equal((await request('/api/pair',{pin:(await res.json()).pin,id},admin)).status,200)
+  return device
+ }
+ const info=(action='read',extra={})=>request('/api/storage',{action,id:'s0',...extra},admin).then(r=>r.json())
+ try{
+  const tv=await pair('s0'),other=await pair('s1')
+  const {db,rev}=await (await request('/api/state',null,admin)).json()
+  const items=['m0','m2','m0'].map(id=>({id,seconds:10}))
+  for(const t of db.tvs.slice(0,2))t.zones[0].items=items
+  db.events.push({id:'ex1',ids:['s0'],start:Date.now()+60000,end:Date.now()+120000,title:'Mañana',layout:'1',axis:'x',zones:[{loop:true,items:[{id:'m4',seconds:10}]}]})
+  assert.equal((await request('/api/state',{db,rev},admin)).status,200)
+  assert.equal((await request('/api/storage',{id:'s0',action:'read'},tv)).status,401)
+  const wrong=(await (await request('/api/poll',{},other)).json()).binding
+  assert.equal((await request('/api/device-storage',{binding:wrong,available:true,files:[]},tv)).status,403)
+  const js=script(await (await request('/tv')).text())
+  const files=new Map()
+  const cache={
+   async match(key){return files.get(key)?.clone()},
+   async put(key,r){files.set(key,r.clone())},
+   async keys(){return Array.from(files.keys(),k=>new Request(new URL(k,site)))},
+   async delete(request){files.delete(request.url||request)}
+  }
+  const caches={async open(){return cache},async delete(){files.clear()}}
+  const fetch=async (path,options={})=>request(path,options.body?JSON.parse(options.body):null,tv)
+  const document={getElementById(){return {style:{},replaceChildren(){}}}}
+  const env={document,location:{origin:site},navigator:{},window:{caches},caches,localStorage:{setItem(){},getItem(){}},fetch,URL,AbortController,Response,setTimeout(){},clearTimeout(){}}
+  const tick=vm.runInNewContext(js.slice(0,js.lastIndexOf('sync()'))+`
+    playback=()=>()=>{}
+    ;(async()=>{await sync();await queue})
+  `,env)
+  await tick()
+  const first=await info()
+  assert.equal(first.files.length,2)
+  const poster=first.files.find(m=>m.id==='m0')
+  assert.equal(poster.name,db.media[0].name)
+  assert.equal(poster.bytes,readFileSync('public/poster0.svg').length)
+  assert.ok(poster.sentAt>0);assert.equal(poster.usage,'normal')
+  const leftover=site+'/media/uvideo001'
+  await cache.put(leftover,new Response('123456',{headers:{'Content-Type':'video/mp4','X-Mundo-Name':encodeURIComponent('Menú.mp4')}}))
+  await cache.put(site+'/poster4.svg',new Response('123',{headers:{'Content-Type':'image/svg+xml'}}))
+  await info('inspect');await tick()
+  const view=await info()
+  assert.equal(view.files.find(f=>f.id==='m4').usage,'scheduled')
+  const old=view.files.find(f=>f.id==='uvideo001')
+  assert.deepEqual(old,{id:'uvideo001',bytes:6,name:'Menú.mp4',sentAt:null,type:'video',inPlan:false,usage:'unused'})
+  for(const targets of [[poster],[{id:'m4',sentAt:null}],[{...old,sentAt:99}]]){
+   assert.equal((await request('/api/storage',{action:'delete',device:view.device,id:'s0',targets},admin)).status,409)
+  }
+  const pending=await info('delete',{device:view.device,targets:[old]})
+  assert.ok(pending.pending.token)
+  assert.equal((await (await request('/api/poll',{storageV:1},other)).json()).storage.cleanup,null)
+  handle.close();handle=application({dir,password,secure:true});admin=await login()
+  assert.equal((await info()).pending.token,pending.pending.token)
+  await tick()
+  assert.equal(files.has(leftover),false);assert.equal(files.has(site+'/poster4.svg'),true)
+  const after=await info()
+  assert.equal(after.result.removed,1);assert.equal(after.pending,null)
+  assert.equal((await info('retire',{device:after.device,rev:after.rev,mediaId:'m0',sentAt:poster.sentAt})).pending.targets.length,1)
+  await tick()
+  const updated=await info()
+  assert.equal(updated.result.removed,1);assert.equal(updated.files.length,1)
+  const current=(await (await request('/api/state',null,admin)).json()).db
+  assert.deepEqual(current.tvs[0].zones[0].items,[items[1]])
+  assert.deepEqual(current.tvs[1].zones[0].items,items)
+  assert.deepEqual(current.media,db.media)
+  await pair('s0')
+  assert.equal((await info()).checked,0)
+  assert.equal((await request('/api/storage',{action:'delete',device:view.device,id:'s0',targets:[old]},admin)).status,409)
+  assert.equal((await request('/api/device-storage',{binding:wrong,available:true,files:[]},tv)).status,403)
+ }finally{handle.close();rmSync(dir,{recursive:true,force:true})}
+})
+
+test('El panel diferencia copias, vídeos, fotos, inventario pendiente y nombres de archivo',()=>{
+ const nodes={}
+ const node=k=>nodes[k]??={innerHTML:'',addEventListener(){},showModal(){this.open=true},classList:{add(){}}}
+ const env={document:{querySelector:node,querySelectorAll:()=>[],hidden:true},clearTimeout(){},setTimeout(){},setInterval(){},assert}
+ vm.runInNewContext(script(page).split('boot().catch')[0].replace('const SERVER=false','const SERVER=true')+`
+ db=initial();health.s0={last:Date.now()};render()
+ assert.match(main.innerHTML,/Almacenamiento/)
+ const report={available:true,lastRead:Date.now(),checked:Date.now(),files:[
+  {name:'<foto>.jpg',bytes:1048576,type:'image',sentAt:null,usage:'normal'},
+  {name:'menú.mp4',bytes:512,type:'video',sentAt:Date.now(),usage:'unused'}]}
+ const html=diskHTML(report)
+ for(const label of ['1 MB','Imagen','Vídeo','Sin fecha','Retirar de esta TV','Borrar sin uso','Borrar copia','Sin conexión'])assert.ok(html.includes(label),label)
+ assert.ok(!html.includes('<foto>'))
+ assert.ok(!diskHTML({...report,pending:{targets:[]}}).includes('Borrar copia'))
+ assert.ok(diskHTML({files:[]}).includes('primer inventario'))
+ `,env)
+})

@@ -88,7 +88,7 @@ function schedulePlan(p,key){
    const store=await caches.open(localStore)
    const urls=await stagePlan(store,p,job,progress)
    if(cancelled()){disposeUrls(urls);return}
-   present(p,key,urls,'local');setStatus('Guardado en la TV')
+   inspected='';present(p,key,urls,'local');setStatus('Guardado en la TV')
    await prune(store,p.media).catch(()=>{})
   }catch(e){
    if(cancelled())return
@@ -99,12 +99,33 @@ function schedulePlan(p,key){
   }
  }).finally(()=>{if(!cancelled())loading=null})
 }
+let inspected='',nextReport=0,reporting=false
+function reportStorage(plan,key,instructions){
+ if(!plan.binding||!instructions||reporting)return
+ if(inspected===key&&Date.now()<nextReport&&!instructions.inspect&&!instructions.cleanup)return
+ reporting=true
+ queue=queue.catch(()=>{}).then(async()=>{
+  if(desired!==key)return
+  let files=[],available=false
+  try{
+   files=await inspectMedia(await caches.open(localStore),plan,instructions.cleanup)
+   available=true
+  }catch{}
+  if(desired!==key)return
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),12000)
+  try{
+   const r=await fetch('/api/device-storage',{method:'POST',headers:{'X-Mundo':'1'},signal:controller.signal,
+    body:JSON.stringify({binding:plan.binding,files,available,ack:instructions.cleanup?.token})})
+   if(r.ok){inspected=key;nextReport=Date.now()+60000}
+  }finally{clearTimeout(timer)}
+ }).catch(()=>{}).finally(()=>{reporting=false})
+}
 async function sync(){
  const ac=new AbortController(),timeout=setTimeout(()=>ac.abort(),last?18000:5000)
  try{
-  const r=await fetch('/api/poll',{method:'POST',headers:{'X-Mundo':'1'},body:JSON.stringify({error,frame:snapshot(),applied:control?.version||0,audioBlocked:stop.blocked?.()||false,localState}),signal:ac.signal,cache:'no-store'})
+  const r=await fetch('/api/poll',{method:'POST',headers:{'X-Mundo':'1'},body:JSON.stringify({storageV:1,error,frame:snapshot(),applied:control?.version||0,audioBlocked:stop.blocked?.()||false,localState}),signal:ac.signal,cache:'no-store'})
   if(!r.ok)throw Error()
-  const {control:next,watch:requested,...p}=await r.json()
+  const {control:next,watch:requested,storage,...p}=await r.json()
   if(p.expired){loading?.abort();try{await caches.delete(localStore)}catch{};location.reload();return}
   watch=!!requested
   const key=JSON.stringify([p,next?.restart])
@@ -115,6 +136,7 @@ async function sync(){
    try{localStorage.setItem('mc-control',JSON.stringify(next));savedControl=JSON.stringify(next)}catch{}
   }
   schedulePlan(p,key)
+  reportStorage(p,key,storage)
  }catch{
   await recover()
   if(!last&&!loading)el('instruction').textContent='Sin conexión. Reintentando…'

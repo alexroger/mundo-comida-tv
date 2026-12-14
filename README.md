@@ -68,3 +68,11 @@ Mientras la oficina consulta las pantallas, el reproductor envía una captura re
 ## Reloj y temperatura
 
 En **Locales → Configurar** elige la esquina de cada widget o déjalo desactivado. Puedes combinar los modelos Clásico, Cápsula, Tarjeta y Analógico o Circular con cuatro tamaños independientes, desde Pequeño hasta Extra grande. Comprueba la vista previa y pulsa **Guardar**. Si coinciden, se apilan. Puedes ajustar la opacidad del fondo entre el 15 y el 90 %. El reloj utiliza Europe/Madrid. La temperatura es una estimación horaria redondeada para Málaga, no una medición en el local. Datos de [MET Norway](https://api.met.no/weatherapi/locationforecast/2.0/documentation), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). El servidor comparte una caché entre pantallas y, si falta información reciente, el widget se oculta.
+
+## Almacenamiento por TV
+
+En **Pantallas → Almacenamiento** o en **Mando → Almacenamiento** puedes consultar la última lectura de los medios locales del reproductor. Reabre /tv una vez en cada dispositivo tras instalar esta actualización. El reproductor informa al cambiar la lista, aproximadamente cada minuto y al solicitar una actualización. La suma corresponde solo a los archivos multimedia de Mundo Comida TV. Cada fila muestra el nombre, el tipo, el tamaño y el momento del envío de esa copia en hora de Málaga. Los archivos antiguos sin marca de tiempo aparecen como «Sin fecha».
+
+- **Borrar copia** o **Borrar sin uso** elimina únicamente copias locales sin uso.
+- **Retirar de esta TV** quita todas las apariciones del archivo de la lista habitual de esa pantalla y solicita la limpieza local. Si es el último contenido de una pantalla completa, el reproductor quedará en espera. Si deja una zona vacía, sustituye el archivo en el editor. Los archivos programados y la última copia de respaldo se protegen.
+- Si la TV no tiene conexión, la solicitud queda pendiente en SQLite. El panel muestra el resultado cuando el reproductor informa de nuevo. Los originales de la biblioteca y las listas de las demás TV se conservan.

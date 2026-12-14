@@ -1,3 +1,4 @@
+import {receiveInventory,storageView,requestRemoval,executable} from './inventory.mjs'
 import {weather} from './weather.mjs'
 import {storage} from './storage.mjs'
 import fs from 'node:fs'
@@ -47,7 +48,7 @@ export function application({dir,password,secure=false}){
  need(password?.length>=12,'Configura MC_PASSWORD con un mínimo de 12 caracteres.')
  fs.mkdirSync(dir,{recursive:true,mode:0o700})
  const sessions=new Map(),pins=new Map(),attempts=new Map()
- const mirrors=new Map()
+ const mirrors=new Map(),inspections=new Map()
  let viewingUntil=0
  const defaults=()=>({volume:35,muted:true,paused:false,restart:0,version:0})
  const sqlite=storage(dir,seed),health=sqlite.health
@@ -69,7 +70,7 @@ export function application({dir,password,secure=false}){
  const cookie=(k,v,age)=>k+'='+v+'; Path=/; Max-Age='+age+'; HttpOnly; SameSite=Strict'+(secure?'; Secure':'')
  function serveFile(req,file,mime){
   const n=fs.statSync(file).size,r=req.headers.get('range')
-  const h={'Content-Type':mime,'Accept-Ranges':'bytes','Cache-Control':'private, max-age=86400'}
+  const h={'X-Mundo-Sent-At':String(Date.now()),'Content-Type':mime,'Accept-Ranges':'bytes','Cache-Control':'private, max-age=86400'}
   let start=0,end=n-1
   if(r){
    const a=/^bytes=(\d*)-(\d*)$/.exec(r)
@@ -108,6 +109,15 @@ export function application({dir,password,secure=false}){
    need(matches(b.password)&&b.user==='oficina.central','Usuario o contraseña incorrectos',401)
    const k=token();sessions.set(k,now+43200000);return json({},cookie('mc',k,43200))
   }
+  const binding=()=>digest('local:'+device).slice(0,20)
+  const viewFor=screen=>storageView(sqlite,state.db,screen,Date.now(),state.devices,health)
+  if(p==='/api/device-storage'&&post){
+   const b=await body()
+   need(id&&state.devices[id]===device&&b.binding===binding(),'Reproductor no vinculado',403)
+   receiveInventory(sqlite,state.db,id,b,Date.now())
+   inspections.delete(id)
+   return json({ok:true})
+  }
   if(p==='/api/poll'&&post){
    const b=await body()
    if(!id){
@@ -120,13 +130,14 @@ export function application({dir,password,secure=false}){
    }
    if(state.devices[id]!==device)return json({expired:true})
    sqlite.ping(id,now,String(b.error||'').slice(0,120))
+   const storage=b.storageV===1?{inspect:inspections.has(id),cleanup:sqlite.hasPending(id)?executable(viewFor(id)):null}:undefined
    const watch=viewingUntil>now
    const frame=watch&&text(b.frame,170000)&&/^data:image\/jpeg;base64,[a-zA-Z0-9+/=]+$/.test(b.frame)?b.frame:null
    mirrors.set(id,{frame,at:now,localState:text(b.localState,100)?b.localState:"",applied:Number(b.applied)||0,audioBlocked:b.audioBlocked===true})
    const t=db.tvs.find(t=>t.id===id)
    const active=[...db.events].reverse().find(e=>e.ids.includes(id)&&e.start<=now&&now<e.end)||t
    const used=new Set(active.zones.flatMap(z=>z.items.map(m=>m.id)))
-   return json({watch,binding:digest('local:'+device).slice(0,20),widgets:t.widgets,control:sqlite.controls[id]||defaults(),layout:active.layout,axis:active.axis,zones:active.zones,rotation:t.rotation,media:db.media.filter(m=>used.has(m.id))})
+   return json({watch,storage,binding:binding(),widgets:t.widgets,control:sqlite.controls[id]||defaults(),layout:active.layout,axis:active.axis,zones:active.zones,rotation:t.rotation,media:db.media.filter(m=>used.has(m.id))})
   }
   if(p.startsWith('/media/')){
    const name=p.slice(7)
@@ -135,6 +146,28 @@ export function application({dir,password,secure=false}){
    return serveFile(req,join(dir,name),fs.readFileSync(join(dir,name+'.type'),'utf8'))
   }
   need(admin,'Inicia sesión',401)
+  if(p==='/api/storage'&&post){
+   const b=await body(),screen=b.id
+   const view=viewFor(screen),deviceTag=digest('inventory:'+state.devices[screen]).slice(0,20)
+   if(['delete','retire'].includes(b.action))need(b.device===deviceTag,'El reproductor ha cambiado. Actualiza el inventario.',409)
+   if(b.action==='inspect')inspections.set(screen,true)
+   else if(b.action==='delete'){
+    requestRemoval(sqlite,screen,view,b,token())
+   }else if(b.action==='retire'){
+    need(b.rev===state.rev&&view.available&&!view.pending,'Actualiza la lista antes de continuar.',409)
+    const file=view.files.find(f=>f.id===b.mediaId)
+    need(file&&file.usage==='normal'&&file.sentAt===b.sentAt,'El archivo ha cambiado o está programado.',409)
+    const next=structuredClone(state.db),t=next.tvs.find(t=>t.id===screen)
+    for(const z of t.zones)z.items=z.items.filter(item=>item.id!==file.id)
+    need(t.layout==='1'||t.zones.every(z=>z.items.length),'Sustituye el último archivo de la zona en Editar.',409)
+    if(!t.zones[0].items.length)t.title=''
+    else if(t.title===file.name.slice(0,80))t.title=next.media.find(m=>m.id===t.zones[0].items[0].id).name.slice(0,80)
+    save({...state,db:next,rev:state.rev+1})
+    const data=sqlite.inventory(screen)
+    sqlite.report(screen,{...data,pending:{token:token(),targets:[{id:file.id,sentAt:file.sentAt}]},result:null})
+   }else need(b.action==='read')
+   return json({...viewFor(screen),device:deviceTag,rev:state.rev})
+  }
   if(p==='/api/password'&&post){
    limit(6)
    const b=await body()
@@ -180,7 +213,7 @@ export function application({dir,password,secure=false}){
     const v=pins.get(pin);need(v&&v.until>now,'Código incorrecto o caducado')
     devices[id]=v.device;pins.delete(pin)
    }
-   delete health[id];mirrors.delete(id);save({...state,devices});sqlite.setControl(id,defaults());return json({})
+   delete health[id];mirrors.delete(id);inspections.delete(id);save({...state,devices});sqlite.setControl(id,defaults());return json({})
   }
   if(p.startsWith('/api/file/')){
    const name=p.slice(10);need(key(name));const file=join(dir,name)

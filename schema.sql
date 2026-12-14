@@ -11,4 +11,12 @@ CREATE TABLE IF NOT EXISTS dispositivos (pantalla TEXT PRIMARY KEY REFERENCES pa
 CREATE TABLE IF NOT EXISTS registro (id INTEGER PRIMARY KEY, fecha INTEGER NOT NULL, accion TEXT NOT NULL, revision INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS mandos (pantalla TEXT PRIMARY KEY REFERENCES pantallas(id), ajustes TEXT NOT NULL CHECK(json_valid(ajustes)));
 CREATE TABLE IF NOT EXISTS cuenta (id INTEGER PRIMARY KEY CHECK(id=1), inicio TEXT NOT NULL, sal TEXT NOT NULL, hash TEXT NOT NULL);
-PRAGMA user_version=3;
+CREATE TABLE IF NOT EXISTS inventario (
+ pantalla TEXT PRIMARY KEY REFERENCES dispositivos(pantalla) ON DELETE CASCADE,
+ datos TEXT NOT NULL CHECK(json_valid(datos))
+);
+CREATE TRIGGER IF NOT EXISTS cambiar_reproductor AFTER UPDATE OF huella ON dispositivos
+WHEN NEW.huella<>OLD.huella BEGIN
+ DELETE FROM inventario WHERE pantalla=NEW.pantalla;
+END;
+PRAGMA user_version=4;

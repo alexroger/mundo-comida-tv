@@ -39,7 +39,13 @@ export function storage(dir,seed){
  const controls=Object.fromEntries(all('mandos').map(row=>[row.pantalla,JSON.parse(row.ajustes)]))
  const setting=sql.prepare('INSERT OR REPLACE INTO mandos VALUES(?,?)')
  const setControl=(id,value)=>{setting.run(id,JSON.stringify(value));controls[id]=value}
+ const getInventory=sql.prepare('SELECT datos FROM inventario WHERE pantalla=?')
+ const putInventory=sql.prepare('INSERT OR REPLACE INTO inventario VALUES (?,?)')
+ const pendingStmt=sql.prepare("SELECT 1 FROM inventario WHERE pantalla=? AND json_extract(datos,'$.pending.token') IS NOT NULL")
+ const hasPending=id=>!!pendingStmt.get(id)
+ const inventory=id=>JSON.parse(getInventory.get(id)?.datos||'{"files":[],"checked":0}')
+ const report=(id,data)=>putInventory.run(id,JSON.stringify(data))
  const account=()=>sql.prepare('SELECT * FROM cuenta WHERE id=1').get()
  const setPassword=(inicio,sal,hash)=>sql.prepare('INSERT OR REPLACE INTO cuenta VALUES (1,?,?,?)').run(inicio,sal,hash)
- return {account,setPassword,controls,setControl,state:{db,devices,rev:all('meta')[0].revision},health,persist,close:()=>sql.close(),ping:(id,last,error)=>{health[id]={last,error};ping.run(last,error,id)}}
+ return {inventory,report,hasPending,account,setPassword,controls,setControl,state:{db,devices,rev:all('meta')[0].revision},health,persist,close:()=>sql.close(),ping:(id,last,error)=>{health[id]={last,error};ping.run(last,error,id)}}
 }

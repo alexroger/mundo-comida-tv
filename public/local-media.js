@@ -20,7 +20,10 @@ async function prepareMedia(store,plan,signal,download,progress){
      const expected=Number(r.headers.get('Content-Length'))
      if(!blob.size||(expected&&!r.headers.has('Content-Encoding')&&expected!==blob.size))throw Error('Archivo incompleto')
      assertActive(signal)
-     await store.put(key,new Response(blob,{headers:{'Content-Type':blob.type}}))
+     const headers={'Content-Type':blob.type,'X-Mundo-Bytes':String(blob.size),
+      'X-Mundo-Name':encodeURIComponent(Array.from(item.name||item.id,c=>c.length===1&&/[\uD800-\uDFFF]/.test(c)?'�':c).join('')),
+      'X-Mundo-Sent-At':r.headers.get('X-Mundo-Sent-At')||String(Date.now())}
+     await store.put(key,new Response(blob,{headers}))
      r=await store.match(key)
     }finally{clearTimeout(timer)}
    }
@@ -57,4 +60,35 @@ async function stagePlan(store,plan,controller,progress){
   await store.put(manifestPath,new Response(JSON.stringify(plan),{headers:{'Content-Type':'application/json'}}))
  }catch(e){disposeUrls(urls);throw e}
  return urls
+}
+
+// Inspect the actual cache, including interrupted transfers and entries from older players.
+async function inspectMedia(store,plan,command){
+ const saved=await readPlan(store)
+ const protectedKeys=new Set((saved?.media||[]).map(mediaKey))
+ const assigned=new Set(plan.media.map(mediaKey))
+ const known=new Map([...(saved?.media||[]),...plan.media].map(m=>[mediaKey(m),m]))
+ const targets=new Map((command?.targets||[]).map(t=>[t.id,t]))
+ const files=[]
+ for(const req of await store.keys()){
+  const u=new URL(req.url)
+  if(u.origin!==location.origin||u.pathname===manifestPath)continue
+  const id=/^\/media\/(u[a-z0-9]{6,36})$/.exec(u.pathname)?.[1]||(/^\/poster([0-5])\.svg$/.test(u.pathname)?'m'+u.pathname[7]:null)
+  if(!id)continue
+  const r=await store.match(req.url)
+  if(!r)continue
+  const inPlan=protectedKeys.has(req.url)
+  const sentAt=Number(r.headers.get('X-Mundo-Sent-At'))||null
+  const target=targets.get(id)
+  if(target&&target.sentAt===sentAt&&!inPlan&&!assigned.has(req.url)){
+   await store.delete(req)
+   if(!await store.match(req.url))continue
+  }
+  let name=known.get(req.url)?.name
+  if(!name)try{name=decodeURIComponent(r.headers.get('X-Mundo-Name')||'')}catch{}
+  const bytes=Number(r.headers.get('X-Mundo-Bytes'))||(await r.blob()).size
+  const type=r.headers.get('Content-Type')?.startsWith('video/')?'video':'image'
+  files.push({id,name:name||u.pathname.split('/').pop(),type,sentAt,bytes,inPlan})
+ }
+ return files
 }
