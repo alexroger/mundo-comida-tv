@@ -9,4 +9,5 @@ CREATE TABLE IF NOT EXISTS medios (id TEXT PRIMARY KEY, nombre TEXT NOT NULL, ti
 CREATE TABLE IF NOT EXISTS emisiones (id TEXT PRIMARY KEY, inicio INTEGER NOT NULL, fin INTEGER NOT NULL, programa TEXT NOT NULL CHECK(json_valid(programa)), CHECK(fin>inicio));
 CREATE TABLE IF NOT EXISTS dispositivos (pantalla TEXT PRIMARY KEY REFERENCES pantallas(id), huella TEXT UNIQUE NOT NULL, ultima_senal INTEGER NOT NULL DEFAULT 0, error TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS registro (id INTEGER PRIMARY KEY, fecha INTEGER NOT NULL, accion TEXT NOT NULL, revision INTEGER NOT NULL);
-PRAGMA user_version=1;
+CREATE TABLE IF NOT EXISTS mandos (pantalla TEXT PRIMARY KEY REFERENCES pantallas(id), ajustes TEXT NOT NULL CHECK(json_valid(ajustes)));
+PRAGMA user_version=2;

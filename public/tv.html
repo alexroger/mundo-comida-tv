@@ -3,15 +3,43 @@ body{background:#102e31;color:white;overflow:hidden}#screen,#msg{position:absolu
 <div id="screen"></div><div id="msg"><img src="/mundo-comida.png" alt="Mundo Comida"><div id="instruction">Conectando…</div><b id="pin"></b><small id="hint">Pulsa OK para activar la pantalla completa</small></div>
 <script>/*PLAYER*/
 const el=id=>document.getElementById(id),root=el('screen')
-let stop=()=>{},last='',error='',wait=3000
+let stop=()=>{},last='',error='',wait=3000,watch=false,control=null
+function snapshot(){
+ if(!watch||!root.firstElementChild)return null
+ try{
+  const canvas=document.createElement('canvas'),s=640/Math.max(root.clientWidth,root.clientHeight)
+  canvas.width=Math.round(root.clientWidth*s);canvas.height=Math.round(root.clientHeight*s)
+  const ctx=canvas.getContext('2d');ctx.fillStyle='#0b1c20';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.scale(s,s)
+  let drawn=false
+  for(const zone of root.querySelectorAll('.zone')){
+   const x=zone.offsetLeft,y=zone.offsetTop,w=zone.offsetWidth,h=zone.offsetHeight
+   for(const node of zone.querySelectorAll('.visible')){
+    const iw=node.videoWidth||node.naturalWidth,ih=node.videoHeight||node.naturalHeight
+    if(!iw||!ih)continue
+    const scale=(node.style.objectFit==='cover'?Math.max:Math.min)(w/iw,h/ih)
+    ctx.save();ctx.beginPath();ctx.rect(x,y,w,h);ctx.clip();ctx.globalAlpha=Number(getComputedStyle(node).opacity)
+    ctx.drawImage(node,x+(w-iw*scale)/2,y+(h-ih*scale)/2,iw*scale,ih*scale);ctx.restore();drawn=true
+   }
+  }
+  return drawn?canvas.toDataURL('image/jpeg',.65):null
+ }catch{return null}
+}
+
 async function sync(){
  const ac=new AbortController(),timeout=setTimeout(()=>ac.abort(),18000)
  try{
- const r=await fetch('/api/poll',{method:'POST',headers:{'X-Mundo':'1'},body:JSON.stringify({error}),signal:ac.signal,cache:'no-store'})
+ const r=await fetch('/api/poll',{method:'POST',headers:{'X-Mundo':'1'},body:JSON.stringify({error,frame:snapshot(),applied:control?.version||0,audioBlocked:stop.blocked?.()||false}),signal:ac.signal,cache:'no-store'})
  if(!r.ok)throw Error()
- const p=await r.json(),key=JSON.stringify(p)
- wait=p.pin?3000:10000
- if(key===last)return
+ const {control:next,watch:requested,...p}=await r.json()
+ if(p.expired){location.reload();return}
+ watch=!!requested
+ const key=JSON.stringify([p,next?.restart])
+ wait=p.pin?3000:watch?2500:8000
+ if(key===last){
+  if(next&&next.version!==control?.version){control=next;stop.set?.(control)}
+  return
+ }
+ control=next
  stop();error=''
  root.style.cssText=p.rotation?'width:100vh;height:100vw;inset:auto;top:50%;left:50%;transform:translate(-50%,-50%) rotate('+p.rotation+'deg)':''
  el('msg').hidden=false;el('pin').textContent=p.pin||''
@@ -21,10 +49,11 @@ async function sync(){
  el('msg').hidden=true
  stop=playback(root,p,id=>{const m=p.media.find(m=>m.id===id);return {...m,src:m.url}},name=>error='Error: '+name)
  }
+ if(control)stop.set?.(control)
  last=key
  }catch{if(!last)el('instruction').textContent='Sin conexión. Reintentando…'}
  finally{clearTimeout(timeout);setTimeout(sync,wait)}
 }
-function full(){if(!document.fullscreenElement&&document.documentElement.requestFullscreen)document.documentElement.requestFullscreen().catch(()=>{})}
+function full(){if(control)stop.set?.(control);if(!document.fullscreenElement&&document.documentElement.requestFullscreen)document.documentElement.requestFullscreen().catch(()=>{})}
 document.onclick=full;document.onkeydown=e=>{if(e.key==='Enter'||e.keyCode===13)full()};sync()
 </script></html>

@@ -40,7 +40,24 @@ test('Panel, emparejamiento, permisos, rangos, programación, copia y persistenc
   assert.equal((await request('/api/state',{db,rev},admin)).status,200)
   assert.equal((await request('/api/state',{db,rev},admin)).status,409)
   const poll=async c=>(await request('/api/poll',{},c)).json()
+  assert.equal((await request('/api/control',{id:'s0',action:'muted',value:false},tv)).status,401)
+  assert.equal((await request('/api/monitor',null,tv)).status,401)
+  const monitor=()=>request('/api/monitor',null,admin).then(r=>r.json()).then(j=>j.screens.s0)
+  assert.equal((await monitor()).control.muted,true)
+  const cmd=(action,value)=>request('/api/control',{id:'s0',action,value},admin)
+  assert.equal((await cmd('volume',110)).status,400)
+  for(const [a,v] of [['volume',42],['muted',false],['paused',true]])assert.equal((await cmd(a,v)).status,200)
+  const control=(await poll(tv)).control
+  assert.deepEqual(control,{muted:false,volume:42,paused:true,restart:0,version:3})
+  const frame='data:image/jpeg;base64,/9j/2Q=='
+  await request('/api/poll',{frame,applied:3},tv)
+  assert.equal((await monitor()).frame,frame)
+  assert.equal((await monitor()).applied,3)
+  await cmd('restart')
   const plan=await poll(tv)
+  assert.equal(plan.watch,true)
+  assert.equal(plan.control.paused,false)
+  assert.equal(plan.control.restart,1)
   assert.equal(plan.layout,'12');assert.deepEqual(plan.zones[0],zone)
   assert.equal(plan.media.length,4)
   assert.equal((await request('/media/uvideo001')).status,403)
@@ -52,6 +69,7 @@ test('Panel, emparejamiento, permisos, rangos, programación, copia y persistenc
   handle.close();handle=application({dir,password,secure:true})
   admin=cookie(await request('/api/login',{password}))
   assert.equal((await poll(tv)).layout,'12')
+  assert.equal((await poll(tv)).control.volume,42)
   assert.equal((await state()).db.events[0].axis,'y')
   assert.equal((await request('/api/unpair',{id:'s0'},admin)).status,200)
   assert.ok((await poll(tv)).pin)
@@ -94,4 +112,15 @@ test('Secuencia imagen, vídeo completo, imagen, vídeo y repetición opcional',
  nodes[1].onended();nodes[2].onload();ticks.find(t=>t[1]===6000)[0]();nodes[3].onplaying();nodes[3].onended()
  assert.equal(nodes.length,loop?5:4);if(loop)assert.equal(nodes[4].src,'a');stop()
  }
+})
+
+test('El panel conectado muestra el mando y permite abrirlo',()=>{
+ const nodes={}
+ const node=k=>nodes[k]??={innerHTML:'',addEventListener(){},showModal(){this.open=true},classList:{add(){}}}
+ const env={document:{querySelector:node,querySelectorAll:()=>[],hidden:true},clearTimeout(){},setTimeout(){},setInterval(){},assert}
+ vm.runInNewContext(script(page).split('boot().catch')[0].replace('const SERVER=false','const SERVER=true')+`
+ db=initial();health.s0={last:Date.now()};render()
+ assert.match(main.innerHTML,/openRemote/);assert.match(main.innerHTML,/feed[s]0/)
+ openRemote('s0');assert.match(modal.innerHTML,/volumeRemote/);assert.match(modal.innerHTML,/pauseRemote/)
+ `,env)
 })

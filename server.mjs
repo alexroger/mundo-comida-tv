@@ -1,5 +1,4 @@
 import {storage} from './storage.mjs'
-import {createServer} from 'node:http'
 import fs from 'node:fs'
 import {randomBytes,randomInt,createHash,timingSafeEqual} from 'node:crypto'
 import {dirname,join} from 'node:path'
@@ -39,6 +38,9 @@ export function application({dir,password,secure=false}){
  need(password?.length>=12,'Configura MC_PASSWORD con un mínimo de 12 caracteres.')
  fs.mkdirSync(dir,{recursive:true,mode:0o700})
  const sessions=new Map(),pins=new Map(),attempts=new Map()
+ const mirrors=new Map()
+ let viewingUntil=0
+ const defaults=()=>({volume:35,muted:true,paused:false,restart:0,version:0})
  const sqlite=storage(dir,seed),health=sqlite.health
  let state=sqlite.state
  function save(s){sqlite.persist(s,s.rev===state.rev?'Vinculación':'Edición');state=s}
@@ -91,11 +93,15 @@ export function application({dir,password,secure=false}){
     const k=token();pins.set(pin,{device:digest(k),until:now+600000})
     return json({pin},cookie('player',k,31536000))
    }
+   if(state.devices[id]!==device)return json({expired:true})
    sqlite.ping(id,now,String(b.error||'').slice(0,120))
+   const watch=viewingUntil>now
+   const frame=watch&&text(b.frame,170000)&&/^data:image\/jpeg;base64,[a-zA-Z0-9+/=]+$/.test(b.frame)?b.frame:null
+   mirrors.set(id,{frame,at:now,applied:Number(b.applied)||0,audioBlocked:b.audioBlocked===true})
    const t=db.tvs.find(t=>t.id===id)
    const active=[...db.events].reverse().find(e=>e.ids.includes(id)&&e.start<=now&&now<e.end)||t
    const used=new Set(active.zones.flatMap(z=>z.items.map(m=>m.id)))
-   return json({layout:active.layout,axis:active.axis,zones:active.zones,rotation:t.rotation,media:db.media.filter(m=>used.has(m.id))})
+   return json({watch,control:sqlite.controls[id]||defaults(),layout:active.layout,axis:active.axis,zones:active.zones,rotation:t.rotation,media:db.media.filter(m=>used.has(m.id))})
   }
   if(p.startsWith('/media/')){
    const name=p.slice(7)
@@ -104,6 +110,26 @@ export function application({dir,password,secure=false}){
    return serveFile(req,join(dir,name),fs.readFileSync(join(dir,name+'.type'),'utf8'))
   }
   need(admin,'Inicia sesión',401)
+  if(p==='/api/control'&&post){
+   const b=await body(),id=b.id
+   need(db.tvs.some(t=>t.id===id)&&state.devices[id],'Vincula la pantalla antes de usar el mando.')
+   const control={...(sqlite.controls[id]||defaults())}
+   if(b.action==='restart'){control.restart++;control.paused=false}
+   else if(b.action==='volume'){need(Number.isInteger(b.value)&&b.value>=0&&b.value<=100);control.volume=b.value}
+   else if(['muted','paused'].includes(b.action)&&typeof b.value==='boolean')control[b.action]=b.value
+   else need(false)
+   control.version++
+   sqlite.setControl(id,control);return json({control})
+  }
+  if(p==='/api/monitor'){
+   viewingUntil=now+12000
+   const screens={}
+   for(const id of Object.keys(state.devices)){
+    const info=mirrors.get(id)
+    screens[id]={control:sqlite.controls[id]||defaults(),...(info&&now-info.at<16000?info:{}),last:health[id]?.last||0}
+   }
+   return json({screens})
+  }
   if(p==='/api/logout'&&post){sessions.delete(cookies.mc);return json({},cookie('mc','',0))}
   if(p==='/api/state'){
    if(post){
@@ -120,7 +146,7 @@ export function application({dir,password,secure=false}){
     const v=pins.get(pin);need(v&&v.until>now,'Código incorrecto o caducado')
     devices[id]=v.device;pins.delete(pin)
    }
-   delete health[id];save({...state,devices});return json({})
+   delete health[id];mirrors.delete(id);save({...state,devices});sqlite.setControl(id,defaults());return json({})
   }
   if(p.startsWith('/api/file/')){
    const name=p.slice(10);need(key(name));const file=join(dir,name)
@@ -146,14 +172,15 @@ export function application({dir,password,secure=false}){
  handler.close=sqlite.close
  return handler
 }
-export function start(dir){
+export function start(dir,app){
  const host=process.env.MC_HOST||'0.0.0.0',port=Number(process.env.PORT||8787)
  const handle=application({dir,password:process.env.MC_PASSWORD,secure:process.env.MC_HTTPS!=='0'})
  console.log('Directorio persistente:',dir)
- return createServer(async(req,res)=>{
+ app.use(async(req,res)=>{
   try{
    const r=await handle(new Request('http://localhost'+req.url,{method:req.method,headers:req.headers,body:['GET','HEAD'].includes(req.method)?undefined:Readable.toWeb(req),duplex:'half'}),req.socket.remoteAddress)
    res.writeHead(r.status,Object.fromEntries(r.headers));if(r.body)await pipeline(Readable.fromWeb(r.body),res);else res.end()
   }catch{res.destroy()}
- }).listen(port,host,()=>console.log('Mundo Comida TV · http://'+host+':'+port))
+ })
+ return app.listen(port,host,()=>console.log('Mundo Comida TV · http://'+host+':'+port))
 }

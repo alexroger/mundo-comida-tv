@@ -5,7 +5,7 @@ Panel en español para cinco pantallas. La Juana tiene dos LG 65UT80006LA horizo
 ## Publicación desde GitHub
 
 1. En hPanel, crea un sitio de tipo aplicación web Node.js en el subdominio independiente `gestiontv.bebyte.net`. Conserva el sitio principal. Vincula únicamente el repositorio privado del proyecto, rama `main`, raíz del repositorio.
-2. Elige el entorno Node.js 24.x, tipo Other, gestor npm y entrada `app.js`. El comando `npm run build` comprueba la sintaxis. No hay un directorio estático de salida. El servidor escucha en el puerto asignado por la plataforma. Usa una instancia.
+2. Elige el entorno Node.js 24.x, tipo Express, gestor npm y entrada `app.js`. El comando `npm run build` comprueba la sintaxis. No hay un directorio estático de salida. El servidor escucha en el puerto asignado por la plataforma. Usa una instancia.
 3. En las variables del servidor define `MC_PASSWORD` con una contraseña exclusiva de al menos 12 caracteres. Utiliza un gestor de contraseñas y evita guardar el valor en el repositorio. Activa HTTPS para el subdominio y redirige HTTP a HTTPS en la plataforma. Las cookies son seguras de forma predeterminada.
 4. Si necesitas personalizar el directorio, define `MC_DATA` con una ruta privada, absoluta, escribible y persistente fuera de `hbuilds` y `public_html`. Por defecto, la aplicación elige `.mundo-comida-tv` junto a esas carpetas en la estructura de dominios de Hostinger. En otro entorno utiliza el directorio personal del proceso. Comprueba en el registro de inicio la ubicación elegida.
 5. Inicia el despliegue. Comprueba `https://gestiontv.bebyte.net/health`, inicia sesión en la raíz y revisa las cinco pantallas. Activa el despliegue automático de la rama principal si está disponible. Antes de actualizar ejecuta `npm test` con Node 24. Tras la primera actualización comprueba que las vinculaciones y los archivos sigan disponibles.
@@ -23,7 +23,7 @@ La aplicación prepara SQLite y las tablas en el primer inicio. Las sesiones de 
 
 - **LG webOS**. El IPK es un paquete piloto. Instala Developer Mode desde la tienda de LG, inicia sesión con una cuenta de desarrollador, activa el modo y reinicia. En la misma red, activa Key Server y configura la TV con la CLI de webOS. Obtén la clave con `ares-novacom --device lajuana1 --getkey`. Instala con `ares-install --device lajuana1 MundoComidaLG.ipk` y abre con `ares-launch --device lajuana1 es.mundocomida.pantallas`. Sustituye el alias por el que asignaste con `ares-setup-device`. Repite con la segunda TV. Si la CLI no acepta el paquete de prueba, genera el paquete oficial con `ares-package webos`. El modo de desarrollo caduca y puede eliminar la aplicación. Para operación permanente valida un método de distribución compatible o utiliza un reproductor HDMI administrado.
 - **Xiaomi**. Confirma primero el sistema operativo. El APK requiere Android 7 o posterior, WebView actualizado y un certificado HTTPS válido. Instala el paquete de prueba solo en un dispositivo Android compatible. Pulsa Atrás para cambiar el servidor. La compilación de prueba utiliza una clave temporal. Para actualizaciones de producción, utiliza una clave de firma propia y estable. El script `android/build.sh` admite `KS_PATH` y `KS_PASS` para un almacén existente, JDK 17 y SDK Android 36.
-- Comprueba en cada modelo el inicio tras apagar y volver a encender. El piloto no arranca automáticamente con la TV. Las funciones de apagado o volumen quedan en el mando del televisor.
+- Comprueba en cada modelo el inicio tras apagar y volver a encender. El piloto no arranca automáticamente con la TV. El apagado y el volumen físico quedan en el mando del televisor.
 
 ## Preparar una emisión
 
@@ -31,7 +31,7 @@ La aplicación prepara SQLite y las tablas en el primer inicio. Las sesiones de 
 2. En **Nueva emisión**, selecciona columnas o filas. Elige pantalla completa, mitades, un tercio y dos tercios, dos tercios y un tercio o tres zonas iguales. Para una TV montada de lado configura el giro en **Locales**.
 3. Selecciona la zona en la vista previa y añade archivos en orden. Prueba una imagen de 5 segundos, un vídeo completo, otra imagen de 8 segundos y otro vídeo. Cambia las posiciones con las flechas. Activa **Repetir** para reiniciar al terminar. Si desactivas esta opción queda visible la última imagen o el último fotograma del vídeo. El fundido dura 0,6 segundos. Cada zona avanza por separado.
 4. En otra zona añade una sola imagen para que permanezca fija. **Mostrar todo** conserva la imagen completa. **Rellenar y recortar** cubre la zona. Pulsa **Probar secuencia** antes de publicar.
-5. En **Elegir pantallas**, marca una TV, un local o toda la red. Puedes cambiar la secuencia habitual o programar un intervalo. El editor usa la zona horaria del navegador de la oficina. Al concluir la programación vuelve la secuencia habitual. Los reproductores consultan los cambios cada diez segundos.
+5. En **Elegir pantallas**, marca una TV, un local o toda la red. Puedes cambiar la secuencia habitual o programar un intervalo. El editor usa la zona horaria del navegador de la oficina. Al concluir la programación vuelve la secuencia habitual. Los reproductores consultan los cambios cada pocos segundos.
 
 El piloto necesita conexión. Si la red falla se mantiene la lista actual en memoria, pero puede faltar el siguiente archivo. La reproducción simultánea de varios vídeos depende de los decodificadores del equipo. Verifica primero un vídeo junto a una imagen fija. El panel inicia las pantallas sin emisiones para evitar mostrar ejemplos por accidente.
 
@@ -41,7 +41,7 @@ El directorio privado contiene `mundo.sqlite`, los medios y sus archivos de tipo
 
 ## Prueba local
 
-Usa Node 24. Ejecuta `npm test`. Para una sesión local privada en macOS, usa `bash iniciar-mac.sh` y visita `http://127.0.0.1:8787`. Las aplicaciones de TV requieren un servidor HTTPS. La demostración HTML independiente almacena datos en su propio navegador y no sincroniza con el servidor.
+Usa Node 24. Ejecuta `npm install` y `npm test`. Para una sesión local privada en macOS, usa `bash iniciar-mac.sh` y visita `http://127.0.0.1:8787`. Las aplicaciones de TV requieren un servidor HTTPS. La demostración HTML independiente almacena datos en su propio navegador y no sincroniza con el servidor.
 
 ## Referencias
 
@@ -50,3 +50,9 @@ Usa Node 24. Ejecuta `npm test`. Para una sesión local privada en macOS, usa `b
 - [LG · CLI](https://webostv.developer.lge.com/develop/tools/cli-dev-guide)
 - [Android TV](https://developer.android.com/training/tv/get-started/create)
 
+
+## Mando y monitorización
+
+Cada pantalla vinculada dispone de **Mando** para pausar, reanudar, reiniciar la secuencia, silenciar y ajustar el volumen de los vídeos. El audio empieza silenciado. En algunos navegadores se necesita pulsar OK en el televisor para oírlo. Los ajustes se conservan en SQLite.
+
+Mientras la oficina consulta las pantallas, el reproductor envía una captura reducida de sus imágenes y vídeos cada pocos segundos. Se conserva en memoria la más reciente y deja de mostrarse cuando caduca. No se utiliza la cámara, el micrófono ni la captura de otras entradas. La tarjeta indica «Contenido previsto» hasta recibir una imagen. Comprueba la hora de la captura y la confirmación de los ajustes. El estado de la conexión del reproductor no confirma que la pantalla física esté encendida.
