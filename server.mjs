@@ -1,0 +1,159 @@
+import {storage} from './storage.mjs'
+import {createServer} from 'node:http'
+import fs from 'node:fs'
+import {randomBytes,randomInt,createHash,timingSafeEqual} from 'node:crypto'
+import {dirname,join} from 'node:path'
+import {fileURLToPath} from 'node:url'
+import {Readable,Transform} from 'node:stream'
+import {pipeline} from 'node:stream/promises'
+const root=dirname(fileURLToPath(import.meta.url)),pub=join(root,'public')
+const read=name=>fs.readFileSync(join(pub,name),'utf8')
+const main=read('index.html').replace('const SERVER=false','const SERVER=true')
+const css=[...main.matchAll(/<style>([\s\S]*?)<\/style>/g)].map(m=>m[1]).join('\n')
+const player=read('tv.html').replace('/*STYLE*/',()=>css).replace('/*PLAYER*/',()=>main.split('// PLAYER START')[1].split('// PLAYER END')[0])
+const seed=Function('const SERVER=true;'+main.slice(main.indexOf('function initial()'),main.indexOf('const uid='))+';return initial()')()
+const token=()=>randomBytes(32).toString('hex')
+const digest=s=>createHash('sha256').update(s).digest('hex')
+const allowed=['image/jpeg','image/webp','image/png','video/mp4']
+function need(v,msg='Datos no válidos',status=400){if(!v)throw Object.assign(Error(msg),{status})}
+const key=id=>typeof id==='string'&&/^u[a-z0-9]{6,36}$/.test(id)
+const text=(s,n)=>typeof s==='string'&&s.length<=n
+function validate(d,dir){
+ need(Array.isArray(d?.tvs)&&d.tvs.length===5&&Array.isArray(d.media)&&Array.isArray(d.events))
+ const ids=new Set()
+ for(const m of d.media){
+  need(text(m.name,120)&&!ids.has(m.id)&&['image','video'].includes(m.type))
+  if(key(m.id)){
+   need(m.url==='/media/'+m.id&&fs.existsSync(join(dir,m.id))&&fs.readFileSync(join(dir,m.id+'.type'),'utf8').startsWith(m.type+'/'))
+  }else need(seed.media.some(x=>x.id===m.id&&x.url===m.url&&x.type===m.type))
+  ids.add(m.id)
+ }
+ for(const [i,t] of d.tvs.entries())need(t.id==='s'+i&&[0,1,2,3].includes(t.place)&&text(t.name,30)&&text(t.model,95)&&[0,90,-90].includes(t.rotation))
+ for(const e of d.events)need(/^e[a-z0-9]+$/.test(e.id)&&Array.isArray(e.ids)&&e.ids.every(id=>d.tvs.some(t=>t.id===id))&&Number.isFinite(e.start)&&Number.isFinite(e.end)&&e.start<e.end)
+ for(const p of [...d.tvs,...d.events]){
+  need(['1','11','12','21','111'].includes(p.layout)&&['x','y'].includes(p.axis)&&p.zones.length===p.layout.length&&text(p.title??'',80))
+  for(const z of p.zones)need(typeof z.loop==='boolean'&&Array.isArray(z.items)&&z.items.every(it=>ids.has(it.id)&&Number.isInteger(it.seconds)&&it.seconds>0&&it.seconds<=86400))
+ }
+}
+export function application({dir,password,secure=false}){
+ need(password?.length>=12,'Configura MC_PASSWORD con un mínimo de 12 caracteres.')
+ fs.mkdirSync(dir,{recursive:true,mode:0o700})
+ const sessions=new Map(),pins=new Map(),attempts=new Map()
+ const sqlite=storage(dir,seed),health=sqlite.health
+ let state=sqlite.state
+ function save(s){sqlite.persist(s,s.rev===state.rev?'Vinculación':'Edición');state=s}
+ const cookie=(k,v,age)=>k+'='+v+'; Path=/; Max-Age='+age+'; HttpOnly; SameSite=Strict'+(secure?'; Secure':'')
+ function serveFile(req,file,mime){
+  const n=fs.statSync(file).size,r=req.headers.get('range')
+  const h={'Content-Type':mime,'Accept-Ranges':'bytes','Cache-Control':'private, max-age=86400'}
+  let start=0,end=n-1
+  if(r){
+   const a=/^bytes=(\d*)-(\d*)$/.exec(r)
+   if(!a)return new Response(null,{status:416})
+   if(a[1]){start=+a[1];if(a[2])end=Math.min(end,+a[2])}else start=Math.max(0,n-Number(a[2]))
+   if(start>end)return new Response(null,{status:416,headers:{'Content-Range':'bytes */'+n}})
+   h['Content-Range']='bytes '+start+'-'+end+'/'+n
+  }
+  h['Content-Length']=String(end-start+1)
+  return new Response(req.method==='HEAD'?null:Readable.toWeb(fs.createReadStream(file,{start,end})),{status:r?206:200,headers:h})
+ }
+ async function handle(req,ip){
+  const u=new URL(req.url),p=u.pathname,post=req.method==='POST',now=Date.now(),db=state.db
+  const html=s=>new Response(s,{headers:{'Content-Type':'text/html; charset=utf-8'}})
+  const json=(x,c)=>Response.json(x,{headers:c?{'Set-Cookie':c}:{}})
+  const cookies=Object.fromEntries((req.headers.get('cookie')||'').split(/;\s*/).map(s=>s.split('=')))
+  for(const [k,v] of sessions)if(v<now)sessions.delete(k)
+  const admin=sessions.get(cookies.mc)>now,device=digest(cookies.player||'')
+  const id=Object.keys(state.devices).find(i=>state.devices[i]===device)
+  if(!['GET','HEAD'].includes(req.method))need(req.headers.get('x-mundo')==='1','Solicitud rechazada',403)
+  const body=async()=>{need(Number(req.headers.get('content-length'))<=2e6,'Datos demasiado grandes',413);let b='';for await(const chunk of req.body){b+=Buffer.from(chunk).toString('latin1');need(b.length<=2e6)}return JSON.parse(Buffer.from(b,'latin1').toString('utf8'))}
+  function limit(max){
+   const k=p+ip,a=attempts.get(k)||{until:0,n:0}
+   if(a.until<now){a.until=now+60000;a.n=0}
+   attempts.set(k,a);need(++a.n<=max,'Espera un minuto',429)
+  }
+  if(p==='/health')return json({ok:true})
+  if(p==='/')return html(admin?main:read('login.html'))
+  if(p==='/tv')return html(player)
+  if(p==='/mundo-comida.png'||/^\/poster[0-5]\.svg$/.test(p))return serveFile(req,join(pub,p.slice(1)),p.endsWith('png')?'image/png':'image/svg+xml')
+  if(p==='/api/login'&&post){
+   limit(8);const b=await body()
+   need(typeof b.password==='string'&&timingSafeEqual(Buffer.from(digest(b.password)),Buffer.from(digest(password))),'Contraseña incorrecta',401)
+   const k=token();sessions.set(k,now+43200000);return json({},cookie('mc',k,43200))
+  }
+  if(p==='/api/poll'&&post){
+   const b=await body()
+   if(!id){
+    for(const [pin,v] of pins)if(v.until<now)pins.delete(pin)
+    for(const [pin,v] of pins)if(v.device===device)return json({pin})
+    limit(30)
+    let pin;do{pin=String(randomInt(100000,1000000))}while(pins.has(pin))
+    const k=token();pins.set(pin,{device:digest(k),until:now+600000})
+    return json({pin},cookie('player',k,31536000))
+   }
+   sqlite.ping(id,now,String(b.error||'').slice(0,120))
+   const t=db.tvs.find(t=>t.id===id)
+   const active=[...db.events].reverse().find(e=>e.ids.includes(id)&&e.start<=now&&now<e.end)||t
+   const used=new Set(active.zones.flatMap(z=>z.items.map(m=>m.id)))
+   return json({layout:active.layout,axis:active.axis,zones:active.zones,rotation:t.rotation,media:db.media.filter(m=>used.has(m.id))})
+  }
+  if(p.startsWith('/media/')){
+   const name=p.slice(7)
+   need(key(name)&&db.media.some(m=>m.id===name),'Archivo no encontrado',404)
+   need(admin||(id&&[db.tvs.find(t=>t.id===id),...db.events.filter(e=>e.ids.includes(id))].some(t=>t.zones.some(z=>z.items.some(it=>it.id===name)))),'Acceso denegado',403)
+   return serveFile(req,join(dir,name),fs.readFileSync(join(dir,name+'.type'),'utf8'))
+  }
+  need(admin,'Inicia sesión',401)
+  if(p==='/api/logout'&&post){sessions.delete(cookies.mc);return json({},cookie('mc','',0))}
+  if(p==='/api/state'){
+   if(post){
+    const b=await body()
+    need(b.rev===state.rev,'Hay cambios en otra sesión. Vuelve a abrir el panel.',409)
+    validate(b.db,dir);save({...state,db:b.db,rev:state.rev+1});return json({rev:state.rev})
+   }
+   return json({db,rev:state.rev,health:Object.fromEntries(Object.keys(state.devices).map(k=>[k,health[k]||{last:0}]))})
+  }
+  if((p==='/api/pair'||p==='/api/unpair')&&post){
+   const {id,pin}=await body();need(db.tvs.some(t=>t.id===id))
+   const devices={...state.devices};delete devices[id]
+   if(p==='/api/pair'){
+    const v=pins.get(pin);need(v&&v.until>now,'Código incorrecto o caducado')
+    devices[id]=v.device;pins.delete(pin)
+   }
+   delete health[id];save({...state,devices});return json({})
+  }
+  if(p.startsWith('/api/file/')){
+   const name=p.slice(10);need(key(name));const file=join(dir,name)
+   if(req.method==='DELETE'){
+    need(!state.db.media.some(m=>m.id===name));fs.rmSync(file,{force:true});fs.rmSync(file+'.type',{force:true});return json({})
+   }
+   const mime=req.headers.get('content-type'),max=200*1024*1024
+   need(post&&allowed.includes(mime)&&Number(req.headers.get('content-length'))<=max&&req.body)
+   need(!fs.existsSync(file),'Archivo duplicado',409)
+   let size=0;const tmp=file+'.'+token()
+   try{
+    await pipeline(Readable.fromWeb(req.body),new Transform({transform(chunk,enc,cb){size+=chunk.length;cb(size>max?Error('Límite'):null,chunk)}}),fs.createWriteStream(tmp,{flags:'wx',mode:0o600}))
+    need(size>0);fs.renameSync(tmp,file);fs.writeFileSync(file+'.type',mime)
+   }finally{fs.rmSync(tmp,{force:true})}
+   return json({})
+  }
+  return new Response(null,{status:404})
+ }
+ const handler=async(req,ip='test')=>{
+  try{const r=await handle(req,ip);r.headers.set('X-Content-Type-Options','nosniff');r.headers.set('X-Frame-Options','DENY');r.headers.set('Referrer-Policy','no-referrer');r.headers.set('Content-Security-Policy',"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; object-src 'none'; base-uri 'none'");if(!r.headers.has('cache-control'))r.headers.set('Cache-Control','no-store');return r}
+  catch(e){return Response.json({error:e.status?e.message:'No se pudo completar la solicitud'},{status:e.status||500})}
+ }
+ handler.close=sqlite.close
+ return handler
+}
+export function start(dir){
+ const host=process.env.MC_HOST||'0.0.0.0',port=Number(process.env.PORT||8787)
+ const handle=application({dir,password:process.env.MC_PASSWORD,secure:process.env.MC_HTTPS!=='0'})
+ console.log('Directorio persistente:',dir)
+ return createServer(async(req,res)=>{
+  try{
+   const r=await handle(new Request('http://localhost'+req.url,{method:req.method,headers:req.headers,body:['GET','HEAD'].includes(req.method)?undefined:Readable.toWeb(req),duplex:'half'}),req.socket.remoteAddress)
+   res.writeHead(r.status,Object.fromEntries(r.headers));if(r.body)await pipeline(Readable.fromWeb(r.body),res);else res.end()
+  }catch{res.destroy()}
+ }).listen(port,host,()=>console.log('Mundo Comida TV · http://'+host+':'+port))
+}

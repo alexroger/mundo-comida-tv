@@ -1,0 +1,12 @@
+{
+  "id": "es.mundocomida.pantallas",
+  "version": "0.1.0",
+  "vendor": "Mundo Comida",
+  "type": "web",
+  "main": "index.html",
+  "title": "Mundo Comida TV",
+  "icon": "icon.png",
+  "resolution": "1920x1080",
+  "iconColor": "#102E31",
+  "bgColor": "#102E31"
+}

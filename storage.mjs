@@ -1,0 +1,40 @@
+import {DatabaseSync} from 'node:sqlite'
+import {readFileSync} from 'node:fs'
+import {join} from 'node:path'
+export function storage(dir,seed){
+ const sql=new DatabaseSync(join(dir,'mundo.sqlite'))
+ sql.exec(readFileSync(new URL('./schema.sql',import.meta.url),'utf8'))
+ const up=sql.prepare('INSERT OR REPLACE INTO meta VALUES (1,?)')
+ const tv=sql.prepare('INSERT INTO pantallas VALUES (?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET local_id=excluded.local_id,nombre=excluded.nombre,modelo=excluded.modelo,giro=excluded.giro,programa=excluded.programa')
+ const media=sql.prepare('INSERT INTO medios VALUES (?,?,?,?)')
+ const event=sql.prepare('INSERT INTO emisiones VALUES (?,?,?,?)')
+ const bind=sql.prepare('INSERT INTO dispositivos(pantalla,huella) VALUES (?,?) ON CONFLICT(pantalla) DO UPDATE SET huella=excluded.huella,ultima_senal=0,error=\'\' WHERE dispositivos.huella<>excluded.huella')
+ const drop=sql.prepare('DELETE FROM dispositivos WHERE pantalla=?')
+ const log=sql.prepare('INSERT INTO registro(fecha,accion,revision) VALUES (?,?,?)')
+ const ping=sql.prepare('UPDATE dispositivos SET ultima_senal=?,error=? WHERE pantalla=?')
+ const sites=sql.prepare('INSERT OR IGNORE INTO locales VALUES (?,?)')
+ ;['La Juana','Limoncello','Inboxe','Casa DBandeira'].forEach((n,i)=>sites.run(i,n))
+ const all=t=>sql.prepare('SELECT * FROM '+t+' ORDER BY rowid').all()
+ const health={}
+ function persist({db,rev,devices},action){
+  sql.exec('BEGIN IMMEDIATE')
+  try{
+   up.run(rev)
+   for(const {id,place,name,model,rotation,...p} of db.tvs)tv.run(id,place,name,model,rotation,JSON.stringify(p))
+   sql.exec('DELETE FROM medios; DELETE FROM emisiones;')
+   for(const m of db.media)media.run(m.id,m.name,m.type,m.url)
+   for(const e of db.events)event.run(e.id,e.start,e.end,JSON.stringify(e))
+   for(const {id} of db.tvs)if(devices[id])bind.run(id,devices[id]);else drop.run(id)
+   log.run(Date.now(),action,rev)
+   sql.exec('COMMIT')
+  }catch(e){sql.exec('ROLLBACK');throw e}
+ }
+ if(!all('meta').length)persist({db:seed,rev:0,devices:{}},'Alta inicial')
+ const db={
+ tvs:all('pantallas').map(t=>({id:t.id,place:t.local_id,name:t.nombre,model:t.modelo,rotation:t.giro,...JSON.parse(t.programa)})),
+ media:all('medios').map(m=>({id:m.id,name:m.nombre,type:m.tipo,url:m.url})),
+ events:all('emisiones').map(e=>JSON.parse(e.programa))}
+ const devices={}
+ for(const d of all('dispositivos')){devices[d.pantalla]=d.huella;health[d.pantalla]={last:d.ultima_senal,error:d.error}}
+ return {state:{db,devices,rev:all('meta')[0].revision},health,persist,close:()=>sql.close(),ping:(id,last,error)=>{health[id]={last,error};ping.run(last,error,id)}}
+}

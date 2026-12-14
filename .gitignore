@@ -1,0 +1,17 @@
+node_modules/
+.env
+.env.*
+data/
+.mundo-comida-tv*
+*.sqlite*
+*.db
+*.apk
+*.idsig
+*.ipk
+*.p12
+*.jks
+*.pem
+*.key
+.DS_Store
+*.log
+*.zip

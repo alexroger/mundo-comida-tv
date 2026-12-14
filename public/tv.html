@@ -1,0 +1,30 @@
+<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mundo Comida TV</title><style>/*STYLE*/
+body{background:#102e31;color:white;overflow:hidden}#screen,#msg{position:absolute;inset:0}#msg{display:grid;place-content:center;text-align:center;gap:2vh;font-size:3.5vh}#msg img{width:24vh;margin:0 auto 3vh}#pin{font-size:12vh;letter-spacing:1vh;color:#efd59e}#msg small{font-size:2.6vh;color:white}</style>
+<div id="screen"></div><div id="msg"><img src="/mundo-comida.png" alt="Mundo Comida"><div id="instruction">Conectando…</div><b id="pin"></b><small id="hint">Pulsa OK para activar la pantalla completa</small></div>
+<script>/*PLAYER*/
+const el=id=>document.getElementById(id),root=el('screen')
+let stop=()=>{},last='',error='',wait=3000
+async function sync(){
+ const ac=new AbortController(),timeout=setTimeout(()=>ac.abort(),18000)
+ try{
+ const r=await fetch('/api/poll',{method:'POST',headers:{'X-Mundo':'1'},body:JSON.stringify({error}),signal:ac.signal,cache:'no-store'})
+ if(!r.ok)throw Error()
+ const p=await r.json(),key=JSON.stringify(p)
+ wait=p.pin?3000:10000
+ if(key===last)return
+ stop();error=''
+ root.style.cssText=p.rotation?'width:100vh;height:100vw;inset:auto;top:50%;left:50%;transform:translate(-50%,-50%) rotate('+p.rotation+'deg)':''
+ el('msg').hidden=false;el('pin').textContent=p.pin||''
+ if(p.pin)el('instruction').textContent='Oficina central · Vincular TV'
+ else if(!p.media.length)el('instruction').textContent='Pantalla vinculada · Esperando contenido'
+ else{
+ el('msg').hidden=true
+ stop=playback(root,p,id=>{const m=p.media.find(m=>m.id===id);return {...m,src:m.url}},name=>error='Error: '+name)
+ }
+ last=key
+ }catch{if(!last)el('instruction').textContent='Sin conexión. Reintentando…'}
+ finally{clearTimeout(timeout);setTimeout(sync,wait)}
+}
+function full(){if(!document.fullscreenElement&&document.documentElement.requestFullscreen)document.documentElement.requestFullscreen().catch(()=>{})}
+document.onclick=full;document.onkeydown=e=>{if(e.key==='Enter'||e.keyCode===13)full()};sync()
+</script></html>

@@ -1,0 +1,16 @@
+{
+  "name": "mundo-comida-tv",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "app.js",
+  "engines": {
+    "node": "24.x"
+  },
+  "scripts": {
+    "start": "node app.js",
+    "test": "node --test test.mjs",
+    "build": "node --check app.js && node --check server.mjs && node --check storage.mjs",
+    "backup": "node backup.mjs"
+  }
+}

@@ -1,0 +1,19 @@
+<!doctype html><html lang="es"><meta charset="utf-8"><title>Mundo Comida TV</title><style>body{display:grid;place-items:center;margin:0;height:100vh;background:#102e31;color:white;font:36px sans-serif}form{display:grid;width:940px;gap:26px}input,button{padding:24px;border:0;border-radius:12px;font:inherit}button{background:#e5c785;color:#102e31}input:focus,button:focus{outline:6px solid #6be4c2}p{font-size:28px;color:#ffe4ae}</style>
+<form><h1>Mundo Comida TV</h1><label for="addr">Dirección del panel</label><input id="addr" placeholder="https://tv.ejemplo.es" autofocus><button>Conectar</button><p></p></form>
+<script>
+var input=document.querySelector('input'),message=document.querySelector('p'),button=document.querySelector('button'),timer;
+function connect(){
+ clearTimeout(timer);
+ try{
+ var value=input.value.trim(),u=new URL((value.indexOf('https://')===0?'':'https://')+value);
+ if(!u.hostname||u.username||u.password||u.protocol!=='https:')throw Error()
+ try{localStorage.setItem('panel',u.origin)}catch(e){}
+ message.textContent='Conectando…'; location.replace(u.origin+'/tv')
+ }catch(e){message.textContent='Introduce un dominio HTTPS válido.'}
+}
+document.forms[0].onsubmit=function(e){e.preventDefault();connect()}
+document.onkeydown=function(e){clearTimeout(timer);message.textContent='';if(e.keyCode===40)button.focus();if(e.keyCode===38)input.focus()}
+input.oninput=function(){clearTimeout(timer)}
+try{input.value=localStorage.getItem('panel')||''}catch(e){}
+if(!input.value)input.value="https://gestiontv.bebyte.net";else if(input.value){message.textContent='Conexión automática en 5 segundos. Pulsa una tecla para cambiar el servidor.';timer=setTimeout(connect,5000)}
+</script></html>
