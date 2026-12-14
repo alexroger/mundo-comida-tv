@@ -10,7 +10,7 @@ const root=dirname(fileURLToPath(import.meta.url)),pub=join(root,'public')
 const read=name=>fs.readFileSync(join(pub,name),'utf8')
 const main=read('index.html').replace('const SERVER=false','const SERVER=true')
 const css=[...main.matchAll(/<style>([\s\S]*?)<\/style>/g)].map(m=>m[1]).join('\n')
-const player=read('tv.html').replace('/*STYLE*/',()=>css).replace('/*PLAYER*/',()=>main.split('// PLAYER START')[1].split('// PLAYER END')[0])
+const player=read('tv.html').replace('/*LOCAL_MEDIA*/',()=>read('local-media.js')).replace('/*STYLE*/',()=>css).replace('/*PLAYER*/',()=>main.split('// PLAYER START')[1].split('// PLAYER END')[0])
 const seed=Function('const SERVER=true;'+main.slice(main.indexOf('function initial()'),main.indexOf('const uid='))+';return initial()')()
 const token=()=>randomBytes(32).toString('hex')
 const digest=s=>createHash('sha256').update(s).digest('hex')
@@ -29,7 +29,14 @@ function validate(d,dir){
   ids.add(m.id)
  }
  for(const [i,t] of d.tvs.entries())need(t.id==='s'+i&&[0,1,2,3].includes(t.place)&&text(t.name,30)&&text(t.model,95)&&[0,90,-90].includes(t.rotation))
- for(const {widgets:w} of d.tvs)if(w)need([w.clock,w.temperature].every(v=>['','tl','tr','bl','br'].includes(v))&&Number.isInteger(w.opacity)&&w.opacity>=15&&w.opacity<=90)
+ for(const {widgets:w} of d.tvs)if(w){
+  need([w.clock,w.temperature].every(v=>['','tl','tr','bl','br'].includes(v))&&Number.isInteger(w.opacity)&&w.opacity>=15&&w.opacity<=90)
+  for(const name of ['clock','temperature']){
+   const style=w[name+'Style'],size=w[name+'Size']
+   need(style===undefined||['classic','pill','card','round'].includes(style))
+   need(size===undefined||[75,100,130,160].includes(size))
+  }
+ }
  for(const e of d.events)need(/^e[a-z0-9]+$/.test(e.id)&&Array.isArray(e.ids)&&e.ids.every(id=>d.tvs.some(t=>t.id===id))&&Number.isFinite(e.start)&&Number.isFinite(e.end)&&e.start<e.end)
  for(const p of [...d.tvs,...d.events]){
   need(['1','11','12','21','111'].includes(p.layout)&&['x','y'].includes(p.axis)&&p.zones.length===p.layout.length&&text(p.title??'',80))
@@ -92,7 +99,9 @@ export function application({dir,password,secure=false}){
   if(p==='/api/weather'){need(admin||id,'Acceso denegado',403);return json(await weather())}
   if(p==='/health')return json({ok:true})
   if(p==='/')return html(admin?main:read('login.html'))
-  if(p==='/tv')return html(player)
+  if(p==='/password.js')return new Response(read('password.js'),{headers:{'Content-Type':'text/javascript; charset=utf-8'}})
+  if(p==='/tv-worker.js')return new Response(read('tv-worker.js'),{headers:{'Content-Type':'text/javascript; charset=utf-8'}})
+  if(p==='/tv'){const r=html(player);r.headers.set('X-Mundo-Player','1');return r}
   if(p==='/mundo-comida.png'||/^\/poster[0-5]\.svg$/.test(p))return serveFile(req,join(pub,p.slice(1)),p.endsWith('png')?'image/png':'image/svg+xml')
   if(p==='/api/login'&&post){
    limit(8);const b=await body()
@@ -113,11 +122,11 @@ export function application({dir,password,secure=false}){
    sqlite.ping(id,now,String(b.error||'').slice(0,120))
    const watch=viewingUntil>now
    const frame=watch&&text(b.frame,170000)&&/^data:image\/jpeg;base64,[a-zA-Z0-9+/=]+$/.test(b.frame)?b.frame:null
-   mirrors.set(id,{frame,at:now,applied:Number(b.applied)||0,audioBlocked:b.audioBlocked===true})
+   mirrors.set(id,{frame,at:now,localState:text(b.localState,100)?b.localState:"",applied:Number(b.applied)||0,audioBlocked:b.audioBlocked===true})
    const t=db.tvs.find(t=>t.id===id)
    const active=[...db.events].reverse().find(e=>e.ids.includes(id)&&e.start<=now&&now<e.end)||t
    const used=new Set(active.zones.flatMap(z=>z.items.map(m=>m.id)))
-   return json({watch,widgets:t.widgets,control:sqlite.controls[id]||defaults(),layout:active.layout,axis:active.axis,zones:active.zones,rotation:t.rotation,media:db.media.filter(m=>used.has(m.id))})
+   return json({watch,binding:digest('local:'+device).slice(0,20),widgets:t.widgets,control:sqlite.controls[id]||defaults(),layout:active.layout,axis:active.axis,zones:active.zones,rotation:t.rotation,media:db.media.filter(m=>used.has(m.id))})
   }
   if(p.startsWith('/media/')){
    const name=p.slice(7)

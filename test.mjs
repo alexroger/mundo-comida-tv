@@ -36,7 +36,12 @@ test('Panel, emparejamiento, permisos, rangos, programación, copia y persistenc
   assert.equal((await request('/api/file/uvideo001',video,admin,{'content-type':'video/mp4'})).status,200)
   db.media.push({id:'uvideo001',url:'/media/uvideo001',type:'video',name:'Vídeo'})
   const zone={loop:true,fill:false,items:[{id:'m0',seconds:5},{id:'uvideo001',seconds:10},{id:'m2',seconds:7},{id:'uvideo001',seconds:10}]}
-  Object.assign(db.tvs[0],{widgets:{clock:'br',temperature:'tr',opacity:60},layout:'12',axis:'x',zones:[zone,{loop:false,items:[{id:'m3',seconds:8}]}]})
+  Object.assign(db.tvs[0],{widgets:{clock:'br',temperature:'tr',opacity:60,clockStyle:'round',clockSize:160,temperatureStyle:'card',temperatureSize:75},layout:'12',axis:'x',zones:[zone,{loop:false,items:[{id:'m3',seconds:8}]}]})
+  for(const param of [{clockSize:200},{temperatureStyle:'broken'}]){
+   const bad=structuredClone(db)
+   Object.assign(bad.tvs[0].widgets,param)
+   assert.equal((await request('/api/state',{db:bad,rev},admin)).status,400)
+  }
   db.events.push({id:'eevento',ids:['s1'],start:Date.now()-4000,end:Date.now()+60000,title:'Hoy',layout:'111',axis:'y',zones:[zone,zone,zone]})
   assert.equal((await request('/api/state',{db,rev},admin)).status,200)
   assert.equal((await request('/api/state',{db,rev},admin)).status,409)
@@ -51,7 +56,8 @@ test('Panel, emparejamiento, permisos, rangos, programación, copia y persistenc
   const control=(await poll(tv)).control
   assert.deepEqual(control,{muted:false,volume:42,paused:true,restart:0,version:3})
   const frame='data:image/jpeg;base64,/9j/2Q=='
-  await request('/api/poll',{frame,applied:3},tv)
+  await request('/api/poll',{frame,applied:3,localState:'Guardado en la TV'},tv)
+  assert.equal((await monitor()).localState,'Guardado en la TV')
   assert.equal((await monitor()).frame,frame)
   assert.equal((await monitor()).applied,3)
   await cmd('restart')
@@ -69,6 +75,7 @@ test('Panel, emparejamiento, permisos, rangos, programación, copia y persistenc
   assert.equal((await poll(c2)).layout,'111')
   handle.close();handle=application({dir,password,secure:true})
   admin=cookie(await request('/api/login',{user:'oficina.central',password}))
+  assert.deepEqual((await poll(tv)).widgets,db.tvs[0].widgets)
   assert.equal((await poll(tv)).layout,'12')
   assert.equal((await poll(tv)).control.volume,42)
   assert.equal((await state()).db.events[0].axis,'y')
@@ -139,4 +146,103 @@ test('Hora de Málaga, cambio estacional y caducidad de la previsión',async()=>
  assert.equal(time(new Date('2026-07-15T10:00:00Z')),'12:00')
  const now=Date.now(),data={properties:{timeseries:[{time:new Date(now).toISOString(),data:{instant:{details:{air_temperature:19.8}}}}]}}
  assert.equal(hourly(data,now).value,20);assert.equal(hourly(data,now+7200000),null)
+})
+
+test('Descarga local, actualización parcial, vuelta sin red y limpieza al desvincular',async()=>{
+ const base=mkdtempSync(join(tmpdir(),'mc-offline-'))
+ const handle=application({dir:base,password:randomBytes(20).toString('hex')})
+ const files=new Map(),storage=new Map()
+ const site='https://gestiontv.bebyte.net'
+ const cache={
+  async match(key){return files.get(key)?.clone()},
+  async put(key,r){files.set(key,r.clone())},
+  async keys(){return Array.from(files.keys(),k=>new Request(new URL(k,site)))},
+  async delete(request){files.delete(request.url)}
+ }
+ const caches={async open(){return cache},async delete(){files.clear()}}
+ const localStorage={getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)}
+ const downloads=[],loaded=[]
+ const image={id:'a',type:'image',url:'poster1.svg'},video={id:'v',type:'video',url:'/media/uvideo001'}
+ const plan={control:{restart:0,version:1},media:[image,video],layout:'11',axis:'x',zones:[image,video].map(m=>({loop:true,items:[{id:m.id,seconds:4}]}))}
+ let offline=false,answer=plan
+ const fetch=async path=>{
+  if(offline)throw Error('offline')
+  if(path==='/api/poll')return Response.json(answer)
+  downloads.push(path)
+  if(path.endsWith('/broken'))throw Error('fallo de red')
+  return new Response('123456',{headers:{'Content-Type':path.endsWith('.svg')?'image/svg+xml':'video/mp4'}})
+ }
+ try{
+  const res=await handle(new Request(site+'/tv'))
+  assert.equal(res.headers.get('X-Mundo-Player'),'1')
+  const js=script(await res.text())
+  const start=async()=>{
+   const document={getElementById(){return {style:{},replaceChildren(){}}}}
+   const env={document,location:{origin:site},navigator:{},window:{caches},caches,localStorage,fetch,URL,AbortController,Response,setTimeout(){},clearTimeout(){},loaded}
+   const run=vm.runInNewContext(js.slice(0,js.lastIndexOf('sync()'))+`
+    playback=(root,p,lookup)=>{loaded.push(p.media.map(m=>lookup(m.id).src));return ()=>{}}
+    ;(async()=>{await sync();await queue;return {mode,localState,last}})
+   `,env)
+   return {run,result:await run()}
+  }
+  const first=await start()
+  assert.equal(first.result.mode,'local')
+  assert.equal(downloads.length,2)
+  assert.ok(loaded[0].every(url=>url.startsWith('blob:')))
+  await first.run();assert.equal(loaded.length,1)
+  plan.control.restart++;await first.run();assert.equal(downloads.length,2)
+  answer={...plan,media:[image,{...video,url:'/broken'}]}
+  const failed=await first.run()
+  assert.equal(failed.mode,'local');assert.match(failed.localState,/interrumpida/)
+  assert.equal(downloads.length,3)
+  offline=true
+  const restart=await start()
+  assert.equal(restart.result.mode,'local')
+  assert.match(restart.result.last,/uvideo001/);assert.doesNotMatch(restart.result.last,/broken/)
+  assert.equal(downloads.length,3)
+  offline=false;answer={...plan,media:[image,{...video,url:'/media/uvideo002'}]}
+  assert.equal((await restart.run()).mode,'local')
+  assert.equal(downloads.length,4)
+  assert.ok(!files.has(site+video.url))
+  answer={pin:'000001'}
+  assert.equal((await restart.run()).mode,'empty');assert.equal(files.size,0)
+ }finally{handle.close();rmSync(base,{recursive:true,force:true})}
+})
+
+test('El ojo permite mostrar y ocultar sin alterar ni enviar la contraseña',()=>{
+ const button={style:{},lastElementChild:{lastElementChild:{style:{}}},setAttribute(){}}
+ const field={id:'pass',style:{},value:'ejemplo',type:'password',before(){},setAttribute(){}}
+ const env={document:{createElement:t=>t==='button'?button:{style:{},append(){}}}}
+ const eyes=vm.runInNewContext(readFileSync('public/password.js','utf8')+';passwordEyes',env)
+ eyes({querySelectorAll:()=>[field]})
+ assert.equal(button.type,'button');assert.equal(button.title,'Mostrar contraseña')
+ button.onclick();assert.equal(field.type,'text');assert.equal(button.title,'Ocultar contraseña')
+ button.onclick();assert.equal(field.type,'password');assert.equal(field.value,'ejemplo')
+})
+
+test('El reproductor sin red solo recupera la página pública de la TV',async()=>{
+ const handlers={},self={location:{origin:'https://gestiontv.bebyte.net'},addEventListener:(k,f)=>handlers[k]=f}
+ const caches={open:async()=>({match:async k=>k==='/tv'?'página local':null})}
+ const env={self,caches,URL,Response,AbortController,setTimeout,clearTimeout,fetch:async()=>{throw Error()}}
+ vm.runInNewContext(readFileSync('public/tv-worker.js','utf8'),env)
+ for(const path of ['/','/api/state','/tv-worker.js','/tv']){
+  let result
+  handlers.fetch({request:{mode:'navigate',url:self.location.origin+path},respondWith:r=>result=r})
+  assert.equal(await result,path==='/tv'?'página local':undefined)
+ }
+})
+
+test('Modelos y tamaños en ambas orientaciones sin salir de la pantalla',()=>{
+ const script=page.split('// PLAYER START')[1].split('// PLAYER END')[0]
+ for(const portrait of [true,false])for(const style of ['classic','pill','card','round'])for(const size of [75,100,130,160]){
+  const drawn=[]
+  const ctx=new Proxy({translate:(x,y)=>drawn.push([x,y])},{get:(o,k)=>o[k]||(()=>{})})
+  const canvas={style:{},remove(){},getContext:()=>ctx}
+  const env={document:{createElement:()=>canvas},location:{protocol:'file:'},setInterval(){},clearInterval(){}}
+  const overlay=vm.runInNewContext(script+';overlay',env)
+  const opts={clock:'br',temperature:'br',clockStyle:style,temperatureStyle:style,clockSize:size,temperatureSize:size,opacity:70}
+  overlay({clientWidth:100,clientHeight:portrait?170:55,append(){}},opts,true)()
+  assert.ok(drawn.length>=2)
+  assert.ok(drawn.every(([x,y])=>x>=0&&y>=0&&x<canvas.width&&y<canvas.height))
+ }
 })

@@ -27,34 +27,98 @@ function snapshot(){
  }catch{return null}
 }
 
-async function sync(){
- const ac=new AbortController(),timeout=setTimeout(()=>ac.abort(),18000)
- try{
- const r=await fetch('/api/poll',{method:'POST',headers:{'X-Mundo':'1'},body:JSON.stringify({error,frame:snapshot(),applied:control?.version||0,audioBlocked:stop.blocked?.()||false}),signal:ac.signal,cache:'no-store'})
- if(!r.ok)throw Error()
- const {control:next,watch:requested,...p}=await r.json()
- if(p.expired){location.reload();return}
- watch=!!requested
- const key=JSON.stringify([p,next?.restart])
- wait=p.pin?3000:watch?2500:8000
- if(key===last){
-  if(next&&next.version!==control?.version){control=next;stop.set?.(control)}
-  return
- }
- control=next
- stop();error=''
+/*LOCAL_MEDIA*/
+if('serviceWorker' in navigator)navigator.serviceWorker.register('/tv-worker.js',{scope:'/tv'}).catch(()=>{})
+let sources=new Map(),mode='',planKey='',loading=null,desired='',queue=Promise.resolve(),retry=0,localState='',savedControl=''
+const setStatus=text=>{localState=text;if(!last)el('instruction').textContent=text}
+function present(p,key,urls,source){
+ stop();stop=()=>{};disposeUrls(sources);sources=urls;error=''
+ root.replaceChildren()
  root.style.cssText=p.rotation?'width:100vh;height:100vw;inset:auto;top:50%;left:50%;transform:translate(-50%,-50%) rotate('+p.rotation+'deg)':''
  el('msg').hidden=false;el('pin').textContent=p.pin||''
  if(p.pin)el('instruction').textContent='Oficina central · Vincular TV'
  else if(!p.media.length)el('instruction').textContent='Pantalla vinculada · Esperando contenido'
  else{
- el('msg').hidden=true
- stop=playback(root,p,id=>{const m=p.media.find(m=>m.id===id);return {...m,src:m.url}},name=>error='Error: '+name)
+  el('msg').hidden=true
+  stop=playback(root,p,id=>{const m=p.media.find(m=>m.id===id);return {...m,src:urls.get(id)||m.url}},name=>error='Error: '+name)
  }
  if(control)stop.set?.(control)
- last=key
- }catch{if(!last)el('instruction').textContent='Sin conexión. Reintentando…'}
- finally{clearTimeout(timeout);setTimeout(sync,wait)}
+ mode=source;last=key;planKey=JSON.stringify(p)
+}
+async function recover(job,binding){
+ const stale=()=>last||(job?job!==loading:!!desired)
+ if(stale())return
+ try{
+  const store=await caches.open(localStore),p=await readPlan(store)
+  if(!p?.media?.length||stale()||(binding&&binding!==p.binding))return
+  const urls=await prepareMedia(store,p,new AbortController().signal)
+  if(stale()){disposeUrls(urls);return}
+  if(!control)try{control=JSON.parse(localStorage.getItem('mc-control'))}catch{}
+  present(p,JSON.stringify([p,control?.restart]),urls,'local')
+  setStatus('Guardado en la TV')
+ }catch{}
+}
+function schedulePlan(p,key){
+ if(desired===key&&(loading||Date.now()<retry||last===key&&mode!=='network'))return
+ desired=key
+ loading?.abort()
+ retry=0
+ const job=loading=new AbortController()
+ const cancelled=()=>job!==loading
+ queue=queue.catch(()=>{}).then(async()=>{
+  if(cancelled())return
+  if(p.pin||!p.media.length){
+   present(p,key,new Map(),'empty');localState=p.pin?'':'Sin contenido'
+   try{await caches.delete(localStore)}catch{}
+   try{localStorage.removeItem('mc-control');savedControl=''}catch{}
+   return
+  }
+  if(mode==='local'&&planKey===JSON.stringify(p)){
+   if(last!==key){
+    const same=sources;sources=new Map();present(p,key,same,'local')
+   }
+   setStatus('Guardado en la TV');return
+  }
+  if(!last&&p.media.length)await recover(job,p.binding)
+  if(cancelled())return
+  if(last===key&&mode==='local')return
+  const progress=n=>setStatus('Descargando en la TV · '+n+' de '+p.media.length)
+  progress(0)
+  try{
+   const store=await caches.open(localStore)
+   const urls=await stagePlan(store,p,job,progress)
+   if(cancelled()){disposeUrls(urls);return}
+   present(p,key,urls,'local');setStatus('Guardado en la TV')
+   await prune(store,p.media).catch(()=>{})
+  }catch(e){
+   if(cancelled())return
+   const noStorage=!window.caches||['QuotaExceededError','NotAllowedError','SecurityError','InvalidStateError'].includes(e.name)
+   if((noStorage||mode!=='local')&&last!==key)present(p,key,new Map(),'network')
+   setStatus(mode==='local'?'Descarga interrumpida · sigue la lista anterior':noStorage?'En línea · almacenamiento no disponible':'En línea · pendiente de descarga')
+   retry=Date.now()+(noStorage?300000:30000)
+  }
+ }).finally(()=>{if(!cancelled())loading=null})
+}
+async function sync(){
+ const ac=new AbortController(),timeout=setTimeout(()=>ac.abort(),last?18000:5000)
+ try{
+  const r=await fetch('/api/poll',{method:'POST',headers:{'X-Mundo':'1'},body:JSON.stringify({error,frame:snapshot(),applied:control?.version||0,audioBlocked:stop.blocked?.()||false,localState}),signal:ac.signal,cache:'no-store'})
+  if(!r.ok)throw Error()
+  const {control:next,watch:requested,...p}=await r.json()
+  if(p.expired){loading?.abort();try{await caches.delete(localStore)}catch{};location.reload();return}
+  watch=!!requested
+  const key=JSON.stringify([p,next?.restart])
+  wait=p.pin?3000:watch?2500:8000
+  if(next&&next.version!==control?.version)stop.set?.(next)
+  control=next
+  if(next&&savedControl!==JSON.stringify(next)){
+   try{localStorage.setItem('mc-control',JSON.stringify(next));savedControl=JSON.stringify(next)}catch{}
+  }
+  schedulePlan(p,key)
+ }catch{
+  await recover()
+  if(!last&&!loading)el('instruction').textContent='Sin conexión. Reintentando…'
+ }finally{clearTimeout(timeout);setTimeout(sync,wait)}
 }
 function full(){if(control)stop.set?.(control);if(!document.fullscreenElement&&document.documentElement.requestFullscreen)document.documentElement.requestFullscreen().catch(()=>{})}
 document.onclick=full;document.onkeydown=e=>{if(e.key==='Enter'||e.keyCode===13)full()};sync()
