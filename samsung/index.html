@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><title>Mundo Comida TV</title>
+<style>body{background:#102e31;color:white;font:36px sans-serif;text-align:center;padding:15vh 5vw}button{padding:20px 40px;font:inherit;background:#e4c380;color:#102e31;border-radius:12px}button:focus{outline:5px solid white}</style></head>
+<body><h1>Mundo Comida TV</h1><p id="status">Conectando con la oficina central…</p>
+<button autofocus onclick="start()">Volver a intentar</button>
+<script>
+var url='https://gestiontv.bebyte.net/tv';
+function start(){
+ if(navigator.onLine===false){
+  document.getElementById('status').textContent='Comprueba la conexión a Internet y pulsa Aceptar.';
+  return;
+ }
+ location.replace(url);
+}
+document.addEventListener('keydown',function(e){
+ if(e.keyCode===10009&&window.tizen)tizen.application.getCurrentApplication().exit();
+ if(e.keyCode===13)start();
+});
+window.addEventListener('online',start);
+start();
+</script></body></html>

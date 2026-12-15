@@ -1,6 +1,6 @@
 # Mundo Comida TV
 
-Panel en español para cinco pantallas. La Juana tiene dos LG 65UT80006LA horizontales con webOS 25. Limoncello tiene una Xiaomi cuyo sistema queda por comprobar. Inboxe y Casa DBandeira tienen una pantalla cada uno.
+Panel en español con cinco pantallas iniciales. La Juana tiene dos LG 65UT80006LA horizontales con webOS 25. Limoncello tiene una Xiaomi L75MB-FPEU con Fire OS 8. Inboxe y Casa DBandeira tienen una pantalla cada uno.
 
 ## Publicación desde GitHub
 
@@ -26,7 +26,7 @@ El único usuario es `oficina.central`. La contraseña inicial es la variable pr
 ### LG y Android TV
 
 - **LG webOS**. El IPK es un paquete piloto. Instala Developer Mode desde la tienda de LG, inicia sesión con una cuenta de desarrollador, activa el modo y reinicia. En la misma red, activa Key Server y configura la TV con la CLI de webOS. Obtén la clave con `ares-novacom --device lajuana1 --getkey`. Instala con `ares-install --device lajuana1 MundoComidaLG.ipk` y abre con `ares-launch --device lajuana1 es.mundocomida.pantallas`. Sustituye el alias por el que asignaste con `ares-setup-device`. Repite con la segunda TV. Si la CLI no acepta el paquete de prueba, genera el paquete oficial con `ares-package webos`. El modo de desarrollo caduca y puede eliminar la aplicación. Para operación permanente valida un método de distribución compatible o utiliza un reproductor HDMI administrado.
-- **Xiaomi**. Confirma primero el sistema operativo. El APK requiere Android 7 o posterior, WebView actualizado y un certificado HTTPS válido. Instala el paquete de prueba solo en un dispositivo Android compatible. Pulsa Atrás para cambiar el servidor. La compilación de prueba utiliza una clave temporal. Para actualizaciones de producción, utiliza una clave de firma propia y estable. El script `android/build.sh` admite `KS_PATH` y `KS_PASS` para un almacén existente, JDK 17 y SDK Android 36.
+- **Android TV y Fire TV con Fire OS**. Comprueba que admite APK. El APK requiere Android 7 o posterior, WebView actualizado y un certificado HTTPS válido. Instala el paquete de prueba solo en un dispositivo Android compatible. Pulsa Atrás para cambiar el servidor. La compilación de prueba utiliza una clave temporal. Para actualizaciones de producción, utiliza una clave de firma propia y estable. El script `android/build.sh` admite `KS_PATH` y `KS_PASS` para un almacén existente, JDK 17 y SDK Android 36.
 - Comprueba en cada modelo el inicio tras apagar y volver a encender. El piloto no arranca automáticamente con la TV. El apagado y el volumen físico quedan en el mando del televisor.
 
 ## Preparar una emisión
@@ -76,3 +76,9 @@ En **Pantallas → Almacenamiento** o en **Mando → Almacenamiento** puedes con
 - **Borrar copia** o **Borrar sin uso** elimina únicamente copias locales sin uso.
 - **Retirar de esta TV** quita todas las apariciones del archivo de la lista habitual de esa pantalla y solicita la limpieza local. Si es el último contenido de una pantalla completa, el reproductor quedará en espera. Si deja una zona vacía, sustituye el archivo en el editor. Los archivos programados y la última copia de respaldo se protegen.
 - Si la TV no tiene conexión, la solicitud queda pendiente en SQLite. El panel muestra el resultado cuando el reproductor informa de nuevo. Los originales de la biblioteca y las listas de las demás TV se conservan.
+
+## Locales y aplicaciones
+
+En Locales, crea el establecimiento, añade una TV y selecciona su orientación. Pulsa «Editar TV» para cambiarla de local o modificar los widgets. «Sustituir» verifica el nuevo código antes de retirar el vínculo anterior. Conserva emisiones y ajustes de imagen y reinicia el mando. Las altas y bajas se guardan en SQLite sin restaurar los locales iniciales al reiniciar. Para eliminar un local primero hay que trasladar o eliminar sus pantallas.
+
+«Guía y vídeo» ofrece instrucciones para Fire OS, Android TV, LG webOS y Samsung Tizen. Los paquetes de prueba de downloads requieren una sesión de oficina. Al crear nuevas versiones, copia el APK y el IPK a downloads después de compilarlos. Genera el widget sin firmar con `python3 make-wgt.py`. Para probarlo en el televisor, firma en Tizen Studio con el certificado Samsung del dispositivo de destino. No guardes certificados ni claves privadas en Git. La URL del reproductor para navegadores compatibles es https://gestiontv.bebyte.net/tv.

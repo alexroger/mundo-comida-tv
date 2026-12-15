@@ -15,3 +15,5 @@ data/
 .DS_Store
 *.log
 *.zip
+!downloads/MundoComidaTV.apk
+!downloads/MundoComidaLG.ipk

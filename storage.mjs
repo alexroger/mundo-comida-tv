@@ -12,15 +12,24 @@ export function storage(dir,seed){
  const drop=sql.prepare('DELETE FROM dispositivos WHERE pantalla=?')
  const log=sql.prepare('INSERT INTO registro(fecha,accion,revision) VALUES (?,?,?)')
  const ping=sql.prepare('UPDATE dispositivos SET ultima_senal=?,error=? WHERE pantalla=?')
- const sites=sql.prepare('INSERT OR IGNORE INTO locales VALUES (?,?)')
- ;['La Juana','Limoncello','Inboxe','Casa DBandeira'].forEach((n,i)=>sites.run(i,n))
+ const sites=sql.prepare('INSERT INTO locales VALUES (?,?) ON CONFLICT(id) DO UPDATE SET nombre=excluded.nombre')
+ const removeSite=sql.prepare('DELETE FROM locales WHERE id>=?')
+ const removeTV=sql.prepare('DELETE FROM pantallas WHERE id=?')
+ const removeControl=sql.prepare('DELETE FROM mandos WHERE pantalla=?')
  const all=t=>sql.prepare('SELECT * FROM '+t+' ORDER BY rowid').all()
  const health={}
  function persist({db,rev,devices},action){
   sql.exec('BEGIN IMMEDIATE')
   try{
    up.run(rev)
+   db.places.forEach((name,i)=>sites.run(i,name))
+   const keep=new Set(db.tvs.map(t=>t.id))
+   for(const {pantalla,huella} of all('dispositivos'))if(devices[pantalla]!==huella)removeControl.run(pantalla)
+   for(const {id} of all('pantallas'))if(!keep.has(id)){
+    drop.run(id);removeControl.run(id);removeTV.run(id)
+   }
    for(const {id,place,name,model,rotation,...p} of db.tvs)tv.run(id,place,name,model,rotation,JSON.stringify(p))
+   removeSite.run(db.places.length)
    sql.exec('DELETE FROM medios; DELETE FROM emisiones;')
    for(const m of db.media)media.run(m.id,m.name,m.type,m.url)
    for(const e of db.events)event.run(e.id,e.start,e.end,JSON.stringify(e))
@@ -31,6 +40,7 @@ export function storage(dir,seed){
  }
  if(!all('meta').length)persist({db:seed,rev:0,devices:{}},'Alta inicial')
  const db={
+ places:all('locales').map(s=>s.nombre),
  tvs:all('pantallas').map(t=>({id:t.id,place:t.local_id,name:t.nombre,model:t.modelo,rotation:t.giro,...JSON.parse(t.programa)})),
  media:all('medios').map(m=>({id:m.id,name:m.nombre,type:m.tipo,url:m.url})),
  events:all('emisiones').map(e=>JSON.parse(e.programa))}

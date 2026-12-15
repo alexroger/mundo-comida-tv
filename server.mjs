@@ -12,7 +12,7 @@ const read=name=>fs.readFileSync(join(pub,name),'utf8')
 const main=read('index.html').replace('const SERVER=false','const SERVER=true')
 const css=[...main.matchAll(/<style>([\s\S]*?)<\/style>/g)].map(m=>m[1]).join('\n')
 const player=read('tv.html').replace('/*LOCAL_MEDIA*/',()=>read('local-media.js')).replace('/*STYLE*/',()=>css).replace('/*PLAYER*/',()=>main.split('// PLAYER START')[1].split('// PLAYER END')[0])
-const seed=Function('const SERVER=true;'+main.slice(main.indexOf('function initial()'),main.indexOf('const uid='))+';return initial()')()
+const {seed,changeFleet}=Function('const SERVER=true;'+main.slice(main.indexOf('function initial()'),main.indexOf('const uid='))+';return {seed:initial(),changeFleet}')()
 const token=()=>randomBytes(32).toString('hex')
 const digest=s=>createHash('sha256').update(s).digest('hex')
 const allowed=['image/jpeg','image/webp','image/png','video/mp4']
@@ -20,7 +20,7 @@ function need(v,msg='Datos no válidos',status=400){if(!v)throw Object.assign(Er
 const key=id=>typeof id==='string'&&/^u[a-z0-9]{6,36}$/.test(id)
 const text=(s,n)=>typeof s==='string'&&s.length<=n
 function validate(d,dir){
- need(Array.isArray(d?.tvs)&&d.tvs.length===5&&Array.isArray(d.media)&&Array.isArray(d.events))
+ need(Array.isArray(d?.tvs)&&Array.isArray(d.places)&&d.places.every(n=>text(n,60)&&n.trim())&&Array.isArray(d.media)&&Array.isArray(d.events))
  const ids=new Set()
  for(const m of d.media){
   need(text(m.name,120)&&!ids.has(m.id)&&['image','video'].includes(m.type))
@@ -29,7 +29,13 @@ function validate(d,dir){
   }else need(seed.media.some(x=>x.id===m.id&&x.url===m.url&&x.type===m.type))
   ids.add(m.id)
  }
- for(const [i,t] of d.tvs.entries())need(t.id==='s'+i&&[0,1,2,3].includes(t.place)&&text(t.name,30)&&text(t.model,95)&&[0,90,-90].includes(t.rotation))
+ const screens=new Set(),names=new Set()
+ for(const t of d.tvs){
+  need(text(t.id,37)&&/^s[a-z0-9]+$/.test(t.id)&&!screens.has(t.id)&&Number.isInteger(t.place)&&t.place>=0&&t.place<d.places.length&&text(t.name,30)&&t.name.trim()&&text(t.model,95)&&[0,90,-90].includes(t.rotation))
+  const key=t.place+'|'+t.name.trim().toLowerCase()
+  need(!names.has(key),'Ya hay una TV con ese nombre en este local.')
+  screens.add(t.id);names.add(key)
+ }
  for(const {widgets:w} of d.tvs)if(w){
   need([w.clock,w.temperature].every(v=>['','tl','tr','bl','br'].includes(v))&&Number.isInteger(w.opacity)&&w.opacity>=15&&w.opacity<=90)
   for(const name of ['clock','temperature']){
@@ -64,6 +70,9 @@ export function application({dir,password,secure=false}){
   if(!text(value,256))return false
   const row=sqlite.account()
   return timingSafeEqual(Buffer.from(stretch(value,row.sal)),Buffer.from(row.hash))
+ }
+ function clearScreen(id){
+  delete health[id];delete sqlite.controls[id];mirrors.delete(id);inspections.delete(id)
  }
  let state=sqlite.state
  function save(s){sqlite.persist(s,s.rev===state.rev?'Vinculación':'Edición');state=s}
@@ -198,22 +207,49 @@ export function application({dir,password,secure=false}){
    return json({screens})
   }
   if(p==='/api/logout'&&post){sessions.delete(cookies.mc);return json({},cookie('mc','',0))}
+  if(p.startsWith('/downloads/')){
+   const name=p.slice(11)
+   const types={'MundoComidaTV.apk':'application/vnd.android.package-archive','MundoComidaLG.ipk':'application/octet-stream','MundoComidaSamsung.wgt':'application/widget'}
+   need(req.method==='GET'&&Object.hasOwn(types,name),'Descarga no disponible',404)
+   const bytes=fs.readFileSync(join(root,'downloads',name))
+   return new Response(bytes,{headers:{'Content-Type':types[name],'Content-Disposition':'attachment; filename="'+name+'"','Content-Length':String(bytes.length),'Cache-Control':'private, no-store'}})
+  }
+  if(p==='/api/fleet'&&post){
+   const b=await body()
+   need(b.rev===state.rev,'Hay cambios en otra sesión. Vuelve a abrir el panel.',409)
+   const next=structuredClone(state.db),devices={...state.devices}
+   changeFleet(next,b,'s'+token().slice(0,22))
+   validate(next,dir)
+   if(b.action==='deleteTV')delete devices[b.id]
+   save({db:next,rev:state.rev+1,devices})
+   if(b.action==='deleteTV')clearScreen(b.id)
+   return json({rev:state.rev})
+  }
   if(p==='/api/state'){
    if(post){
     const b=await body()
     need(b.rev===state.rev,'Hay cambios en otra sesión. Vuelve a abrir el panel.',409)
-    validate(b.db,dir);save({...state,db:b.db,rev:state.rev+1});return json({rev:state.rev})
+    validate(b.db,dir)
+    need(JSON.stringify(b.db.places)===JSON.stringify(state.db.places)&&b.db.tvs.length===state.db.tvs.length&&b.db.tvs.every((t,i)=>t.id===state.db.tvs[i].id),'Gestiona los locales y las altas o bajas de TV desde Locales.')
+    save({...state,db:b.db,rev:state.rev+1});return json({rev:state.rev})
    }
    return json({db,rev:state.rev,health:Object.fromEntries(Object.keys(state.devices).map(k=>[k,health[k]||{last:0}]))})
   }
   if((p==='/api/pair'||p==='/api/unpair')&&post){
-   const {id,pin}=await body();need(db.tvs.some(t=>t.id===id))
+   const {id,pin,rev,model}=await body()
+   need(rev===undefined||rev===state.rev,'La configuración ha cambiado. Actualiza el panel.',409)
+   const next=structuredClone(state.db),screen=next.tvs.find(t=>t.id===id)
+   need(screen)
+   if(model!==undefined){need(text(model,95));screen.model=model.trim()}
    const devices={...state.devices};delete devices[id]
    if(p==='/api/pair'){
-    const v=pins.get(pin);need(v&&v.until>now,'Código incorrecto o caducado')
-    devices[id]=v.device;pins.delete(pin)
+    const v=pins.get(pin);need(v&&v.until>Date.now(),'Código incorrecto o caducado')
+    devices[id]=v.device
    }
-   delete health[id];mirrors.delete(id);inspections.delete(id);save({...state,devices});sqlite.setControl(id,defaults());return json({})
+   save({db:next,devices,rev:state.rev+Number(rev!==undefined||model!==undefined)})
+   if(p==='/api/pair')pins.delete(pin)
+   clearScreen(id)
+   return json({})
   }
   if(p.startsWith('/api/file/')){
    const name=p.slice(10);need(key(name));const file=join(dir,name)

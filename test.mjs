@@ -346,3 +346,99 @@ test('El panel diferencia copias, vídeos, fotos, inventario pendiente y nombres
  assert.ok(diskHTML({files:[]}).includes('primer inventario'))
  `,env)
 })
+
+test('Locales dinámicos, traslados, sustitución y bajas conservan las demás pantallas',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'mc-places-')),password=randomBytes(18).toString('hex')
+ let handle=application({dir,password}),admin
+ const request=(path,body,cookie=admin||'')=>handle(new Request('https://gestiontv.bebyte.net/'+path,{method:body?'POST':'GET',headers:{cookie,'x-mundo':'1'},body:body?JSON.stringify(body):undefined}))
+ const cookie=r=>r.headers.get('set-cookie').split(';')[0]
+ const login=async()=>admin=cookie(await request('api/login',{user:'oficina.central',password},''))
+ const state=()=>request('api/state').then(r=>r.json())
+ const fleet=async(b,status=200)=>{
+  const r=await request('api/fleet',{rev:(await state()).rev,...b})
+  assert.equal(r.status,status,await r.text())
+ }
+ const pair=async(id,model)=>{
+  const tv=await request('api/poll',{},'')
+  const {pin}=await tv.json()
+  assert.equal((await request('api/pair',{rev:(await state()).rev,pin,id,model})).status,200)
+  return cookie(tv)
+ }
+ try{
+  await login()
+  for(const name of ['MundoComidaTV.apk','MundoComidaLG.ipk','MundoComidaSamsung.wgt']){
+   assert.equal((await request('downloads/'+name,null,'')).status,401)
+   const r=await request('downloads/'+name)
+   assert.equal(r.status,200);assert.ok(r.headers.get('content-disposition').includes('attachment'))
+   assert.deepEqual(Buffer.from(await r.arrayBuffer()),readFileSync(new URL('./downloads/'+name,import.meta.url)))
+  }
+  assert.equal((await request('downloads/secret.key')).status,404)
+  assert.equal((await request('api/fleet',{action:'deleteTV',id:'s0',rev:0},'')).status,401)
+  const keep=await pair('s4')
+  await fleet({action:'addPlace',name:' Málaga Centro '})
+  await fleet({action:'addPlace',name:'málaga centro'},400)
+  await fleet({action:'renamePlace',place:4,name:'Mercado'})
+  await fleet({action:'removePlace',place:4,rev:0},409)
+  await fleet({action:'addTV',place:4,name:'Barra',rotation:90,model:'LG'})
+  await fleet({action:'addTV',place:4,name:'barra',rotation:0,model:''},400)
+  await fleet({action:'removePlace',place:4},400)
+  const {db,rev}=await state(),screen=db.tvs.at(-1),id=screen.id
+  assert.equal(db.places[4],'Mercado');assert.equal(db.tvs.length,6)
+  assert.equal((await request('api/state',{rev,db:{...db,tvs:db.tvs.slice(1)}})).status,400)
+  screen.name='Frente';screen.place=1
+  screen.zones[0].items=[{id:'m0',seconds:12}]
+  const ev={start:Date.now()+60000,end:Date.now()+80000,layout:'1',axis:'x',zones:screen.zones}
+  db.events=[{...ev,id:'e1',ids:[id,'s0']},{...ev,id:'e2',ids:[id]}]
+  assert.equal((await request('api/state',{rev,db})).status,200)
+  const old=await pair(id)
+  await request('api/control',{id,action:'volume',value:87})
+  assert.equal((await request('api/pair',{id,rev:(await state()).rev,pin:'000000',model:'X'})).status,400)
+  assert.equal((await (await request('api/poll',{},old)).json()).control.volume,87)
+  const replacement=await pair(id,'Fire TV')
+  assert.ok((await (await request('api/poll',{},old)).json()).pin)
+  const playing=await (await request('api/poll',{},replacement)).json()
+  assert.equal(playing.control.volume,35);assert.deepEqual(playing.zones,screen.zones)
+  await fleet({action:'removePlace',place:4})
+  handle.close();handle=application({dir,password});await login()
+  const restored=(await state()).db
+  assert.equal(restored.tvs.at(-1).model,'Fire TV');assert.equal(restored.tvs.at(-1).place,1)
+  assert.equal(restored.events.length,2)
+  await request('api/control',{id,action:'paused',value:true})
+  await fleet({action:'deleteTV',id})
+  assert.ok((await (await request('api/poll',{},replacement)).json()).pin)
+  await fleet({action:'deleteTV',id:'s2'})
+  await fleet({action:'removePlace',place:1})
+  handle.close();handle=application({dir,password});await login()
+  const after=(await state()).db
+  assert.equal(after.tvs.at(-1).place,2)
+  assert.deepEqual(after.places,['La Juana','Inboxe','Casa DBandeira'])
+  assert.deepEqual(after.events.map(e=>e.ids),[['s0']])
+  assert.deepEqual(after.media,db.media)
+  assert.ok((await (await request('api/poll',{},keep)).json()).binding)
+  for(const t of after.tvs)await fleet({action:'deleteTV',id:t.id})
+  for(const _ of after.places)await fleet({action:'removePlace',place:0})
+  handle.close();handle=application({dir,password});await login()
+  assert.deepEqual((await state()).db.places,[])
+  await fleet({action:'addPlace',name:'Nuevo'})
+ }finally{handle.close();rmSync(dir,{recursive:true,force:true})}
+})
+test('Locales ofrece cuatro guías, vídeos y diálogos con nombres escapados',()=>{
+ const nodes={}
+ const node=k=>nodes[k]??={innerHTML:'',addEventListener(){},showModal(){this.open=true},classList:{add(){}}}
+ const env={document:{querySelector:node,querySelectorAll:()=>[]},clearTimeout(){},setTimeout(){},setInterval(){},assert,location:{origin:'https://gestiontv.bebyte.net'}}
+ vm.runInNewContext(script(page).replace('const SERVER=false','const SERVER=true').split('boot().catch')[0]+`
+ db=initial();tab=3;health.s0={last:Date.now()}
+ db.places[1]='<u>Prueba</u>'
+ render()
+ const check=html=>{
+  assert.ok(!html.includes('<u>Prueba'))
+  for(const m of html.matchAll(/on(?:click|input|change)="([^"]*)"/g))new Function(m[1].replace(/&#39;/g,"'").replace(/&quot;/g,'"'))
+ }
+ check(main.innerHTML)
+ assert.match(main.innerHTML,/Sustituir/);assert.match(main.innerHTML,/Descargar WGT/)
+ for(let i=0;i<4;i++){guide(i);check(modal.innerHTML);assert.ok(modal.innerHTML.includes('youtube.com/watch?v='));assert.match(modal.innerHTML,/Vincular con la oficina central/)}
+ for(const show of [()=>placeBox(),()=>placeBox(1),()=>removePlaceBox(1),()=>addTVBox(1),()=>removeTVBox('s2'),()=>replaceBox('s0'),()=>settings('s2'),()=>pair('s2')]){show();check(modal.innerHTML)}
+ assert.equal($('#target').value,'s2')
+ db.tvs=[];db.places=[];render();assert.match(main.innerHTML,/primer establecimiento/)
+ `,env)
+})
