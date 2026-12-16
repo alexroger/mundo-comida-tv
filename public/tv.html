@@ -1,6 +1,6 @@
 <!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mundo Comida TV</title><style>/*STYLE*/
-body{background:#102e31;color:white;overflow:hidden}#screen,#msg{position:absolute;inset:0}#msg{display:grid;place-content:center;text-align:center;gap:2vh;font-size:3.5vh}#msg img{width:24vh;margin:0 auto 3vh}#pin{font-size:12vh;letter-spacing:1vh;color:#efd59e}#msg small{font-size:2.6vh;color:white}</style>
-<div id="screen"></div><div id="msg"><img src="/mundo-comida.png" alt="Mundo Comida"><div id="instruction">Conectando…</div><b id="pin"></b><small id="hint">Pulsa OK para activar la pantalla completa</small></div>
+body{background:#102e31;color:white;overflow:hidden}#screen,#msg{position:absolute;inset:0}#msg{display:grid;place-content:center;text-align:center;gap:2vh;font-size:3.5vh}#msg img{width:24vh;margin:0 auto 3vh}#pin{font-size:12vh;letter-spacing:1vh;color:#efd59e}#msg small{font-size:2.6vh;color:white}#msg .buildInfo{font-size:2.1vh;color:#c1d9d7;font-variant-numeric:tabular-nums}</style>
+<div id="screen"></div><div id="msg"><img src="/mundo-comida.png" alt="Mundo Comida"><div id="instruction">Conectando…</div><b id="pin"></b><small id="hint">Pulsa OK para activar la pantalla completa</small><small class="buildInfo" id="buildInfo">Reproductor web · __MCTV_BUILD__</small></div>
 <script>/*PLAYER*/
 const el=id=>document.getElementById(id),root=el('screen')
 let stop=()=>{},last='',error='',wait=3000,watch=false,control=null
@@ -29,6 +29,8 @@ function snapshot(){
 
 /*LOCAL_MEDIA*/
 /*WEB_UPDATE*/
+const installedAPK=(navigator.userAgent||'').match(/MundoTV\/([0-9.]{1,10}) (?:FireTV|AndroidTV) Auto\/(on|off)/)
+if(installedAPK)el('buildInfo').textContent+=' · APK '+installedAPK[1]+' · Inicio automático '+(installedAPK[2]==='on'?'activado':'desactivado')
 if('serviceWorker' in navigator)navigator.serviceWorker.register('/tv-worker.js',{scope:'/tv'}).catch(()=>{})
 let sources=new Map(),mode='',planKey='',loading=null,desired='',queue=Promise.resolve(),retry=0,localState='',savedControl=''
 const setStatus=text=>{localState=text;if(!last)el('instruction').textContent=text}

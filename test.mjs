@@ -455,7 +455,10 @@ test('Versiones en los cuatro sistemas y recarga limitada a la sesión de la TV 
   const page=await request('tv')
   assert.match(build,/^[a-f0-9]{12}$/)
   assert.equal(page.headers.get('X-Mundo-Version'),build)
-  assert.ok((await page.text()).includes("const webBuild='"+build+"'"))
+  const html=await page.text()
+  assert.ok(html.includes("const webBuild='"+build+"'"))
+  assert.ok(html.includes('Reproductor web · '+build))
+  assert.ok(!html.includes('__MCTV_BUILD__'))
   const join=async id=>{
    const r=await request('api/poll',{}),{pin}=await r.json()
    assert.equal((await request('api/pair',{pin,id},admin)).status,200)
