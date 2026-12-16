@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import {mkdtempSync,rmSync,readFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {randomBytes} from 'node:crypto'
+import {randomBytes,createHash,webcrypto} from 'node:crypto'
 import {DatabaseSync} from 'node:sqlite'
 import {spawnSync} from 'node:child_process'
 import vm from 'node:vm'
@@ -68,6 +68,19 @@ test('Panel, emparejamiento, permisos, rangos, programación, copia y persistenc
   assert.equal(plan.layout,'12');assert.deepEqual(plan.zones[0],zone)
   assert.equal(plan.media.length,4)
   assert.equal((await request('/media/uvideo001')).status,403)
+  const path='/api/download/uvideo001'
+  assert.equal((await request(path)).status,401)
+  assert.equal((await request(path,null,tv)).status,401)
+  assert.equal((await request('/api/download/unknown',null,admin)).status,404)
+  const download=await request(path,null,admin)
+  assert.match(download.headers.get('Content-Disposition'),/attachment; filename="Video.mp4"; filename\*=UTF-8''V%C3%ADdeo.mp4/)
+  assert.deepEqual(Buffer.from(await download.arrayBuffer()),video)
+  const poster=await request('/api/download/m0',null,admin)
+  assert.match(poster.headers.get('Content-Disposition'),/\.svg/)
+  assert.deepEqual(Buffer.from(await poster.arrayBuffer()),readFileSync('public/poster0.svg'))
+  const check=await (await request('/api/poll',{verifyV:1},tv)).json()
+  const hash=v=>createHash('sha256').update(v).digest()
+  assert.equal(check.media.find(m=>m.id==='uvideo001').proof,hash(hash(video)).toString('hex'))
   r=await request('/media/uvideo001',null,tv,{range:'bytes=4-7'})
   assert.equal(r.status,206);assert.equal(await r.text(),'ftyp')
   const s=await request('/api/poll',{}),c2=cookie(s)
@@ -573,4 +586,62 @@ test('El reproductor enlazado procesa una recarga real una sola vez sin borrar a
   await reopened();await reopened()
   assert.equal(downloaded,1);assert.equal(reloaded,1);assert.equal((await state()).health.s0.reloading,false)
  }finally{handle.close();rmSync(dir,{recursive:true,force:true})}
+})
+
+test('Biblioteca abre el original con controles, permite descargar y libera el vídeo',()=>{
+ const nodes={},node=k=>nodes[k]??={innerHTML:'',addEventListener(){},showModal(){this.open=true},classList:{add(){}}}
+ const env={document:{querySelector:node,getElementById:k=>Object.assign(node('#'+k),{play(){this.played=1},pause(){this.stopped=true},removeAttribute(){},load(){}}),querySelectorAll:()=>[],hidden:true},clearTimeout(){},setTimeout(){},setInterval(){},assert}
+ vm.runInNewContext(script(page).split('boot().catch')[0].replace('const SERVER=false','const SERVER=true')+`
+ db=initial();tab=1;db.media.push({id:'uvideo001',type:'video',name:'Menú "<h1>"',url:'/media/uvideo001'});render()
+ assert.match(main.innerHTML,/Reproducir Menú/);assert.doesNotMatch(main.innerHTML,/Menú "<h1>/)
+ assert.match(main.innerHTML,/api\\/download\\/m0/);assert.match(main.innerHTML,/api\\/download\\/uvideo001/)
+ openOriginal('uvideo001')
+ const video=$('#libraryOriginal')
+ assert.equal(video.src,'/media/uvideo001');assert.equal(video.played,1)
+ assert.match(modal.innerHTML,/controls playsinline/);assert.match(modal.innerHTML,/Descargar/)
+ modal.onclose();assert.ok(video.stopped)
+ `,env)
+})
+
+test('Un solo vídeo usa bucle nativo. El siguiente espera un fotograma sin solapar decodificadores',()=>{
+ for(const single of [true,false]){
+  const videos=[],timers=[]
+  const document={createElement(type){
+   const el={style:{},classList:{add(){el.visible=true}},append(){},getBoundingClientRect(){},remove(){el.removed=true},querySelectorAll(){return []},getContext(){return {drawImage(){}}}}
+   if(type==='video'){
+    Object.assign(el,{videoWidth:1920,videoHeight:1080,play(){return Promise.resolve()},pause(){},removeAttribute(){},load(){el.released=true},requestVideoFrameCallback(f){el.frame=f}})
+    videos.push(el)
+   }
+   return el
+  }}
+  const play=vm.runInNewContext(page.split('// PLAYER START')[1].split('// PLAYER END')[0]+';playback',{document,clearTimeout(){},setTimeout(f,ms){timers.push({f,ms});return timers.length}})
+  const stop=play({replaceChildren(){}},{axis:'x',layout:'1',zones:[{loop:true,items:(single?['a']:['a','b']).map(id=>({id}))}]},id=>({type:'video',src:id}))
+  const v=videos[0];assert.equal(v.loop,single);v.onplaying();assert.ok(!v.visible);v.frame();assert.ok(v.visible)
+  assert.equal(stop.quality(),'1920×1080')
+  v.ended=true;v.onended()
+  if(single){assert.equal(videos.length,1);assert.equal(v.currentTime,0);assert.ok(!v.released)}
+  else{assert.ok(v.released);assert.equal(videos.length,2);videos[1].onplaying();assert.ok(!videos[1].visible);videos[1].frame();assert.ok(videos[1].visible)}
+  stop()
+ }
+})
+
+test('Recupera una copia corrupta del mismo tamaño y rechaza una descarga alterada',async()=>{
+ const original=randomBytes(2097152+31),bad=Buffer.from(original);bad[2097152]^=1
+ const hash=v=>createHash('sha256').update(v).digest()
+ const proof=hash(Buffer.concat([hash(original.subarray(0,2097152)),hash(original.subarray(2097152))])).toString('hex')
+ const plan={media:[{id:'ufilm000',type:'video',url:'/media/ufilm000',proof}]}
+ const media=v=>new Response(v,{headers:{'Content-Type':'video/mp4'}})
+ let cached=media(bad),network=bad,n=0
+ const store={match:()=>cached.clone(),put:(k,r)=>{cached=r}}
+ const env={location:{origin:'https://gestiontv.bebyte.net'},URL,Response,crypto:webcrypto,setTimeout,clearTimeout,fetch(){n++;return media(network)}}
+ const prepare=vm.runInNewContext(readFileSync('public/local-media.js','utf8')+';prepareMedia',env)
+ const controller=new AbortController()
+ await assert.rejects(prepare(store,plan,controller.signal,controller),/dañado/)
+ network=original
+ for(let i=0;i<2;i++){
+  const urls=await prepare(store,plan,controller.signal,controller)
+  assert.deepEqual(Buffer.from(await cached.clone().arrayBuffer()),original)
+  URL.revokeObjectURL(urls.get('ufilm000'))
+ }
+ assert.equal(n,2)
 })

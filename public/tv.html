@@ -14,7 +14,7 @@ function snapshot(){
   for(const zone of root.querySelectorAll('.zone')){
    const x=zone.offsetLeft,y=zone.offsetTop,w=zone.offsetWidth,h=zone.offsetHeight
    for(const node of zone.querySelectorAll('.visible')){
-    const iw=node.videoWidth||node.naturalWidth,ih=node.videoHeight||node.naturalHeight
+    const iw=node.videoWidth||node.naturalWidth||node.width,ih=node.videoHeight||node.naturalHeight||node.height
     if(!iw||!ih)continue
     const scale=(node.style.objectFit==='cover'?Math.max:Math.min)(w/iw,h/ih)
     ctx.save();ctx.beginPath();ctx.rect(x,y,w,h);ctx.clip();ctx.globalAlpha=Number(getComputedStyle(node).opacity)
@@ -140,7 +140,7 @@ async function sync(){
  syncBusy=true
  const ac=new AbortController(),timeout=setTimeout(()=>ac.abort(),last?18000:5000)
  try{
-  const r=await fetch('/api/poll',{method:'POST',headers:{'X-Mundo':'1'},body:JSON.stringify({storageV:1,runtime:runtimeReport(),error,frame:snapshot(),applied:control?.version||0,audioBlocked:stop.blocked?.()||false,localState}),signal:ac.signal,cache:'no-store'})
+  const r=await fetch('/api/poll',{method:'POST',headers:{'X-Mundo':'1'},body:JSON.stringify({storageV:1,verifyV:globalThis.crypto?.subtle&&typeof Blob.prototype.arrayBuffer==='function'?1:0,runtime:runtimeReport(),error,frame:snapshot(),applied:control?.version||0,audioBlocked:stop.blocked?.()||false,localState:[localState,stop.quality?.()].filter(Boolean).join(' · ').slice(0,100)}),signal:ac.signal,cache:'no-store'})
   if(!r.ok)throw Error()
   const {control:next,watch:requested,storage,release,...p}=await r.json()
   if(p.expired){loading?.abort();try{await caches.delete(localStore)}catch{};location.reload();return}

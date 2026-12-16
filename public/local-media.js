@@ -3,34 +3,51 @@ const localStore='mundo-media-v1',manifestPath='/tv/local-plan'
 function mediaKey(item){return new URL(item.url,location.origin).href}
 function disposeUrls(urls){for(const url of urls.values())URL.revokeObjectURL(url)}
 function assertActive(signal){if(signal.aborted)throw new Error('Cancelado')}
+async function validVideo(blob,item,signal){
+ if(!item.proof||!globalThis.crypto?.subtle||!blob.arrayBuffer)return true
+ const size=2*1024*1024,parts=new Uint8Array(32*Math.ceil(blob.size/size))
+ for(let i=0;i<blob.size;i+=size){
+  assertActive(signal)
+  const data=await blob.slice(i,i+size).arrayBuffer()
+  parts.set(new Uint8Array(await crypto.subtle.digest('SHA-256',data)),32*(i/size))
+ }
+ const sum=new Uint8Array(await crypto.subtle.digest('SHA-256',parts))
+ return Array.from(sum,x=>x.toString(16).padStart(2,'0')).join('')===item.proof
+}
 async function prepareMedia(store,plan,signal,download,progress){
  const urls=new Map()
  try{
   for(const item of plan.media){
    assertActive(signal)
    const key=mediaKey(item)
-   let r=await store.match(key)
-   if(!r&&download){
+   let r=await store.match(key),blob
+   if(r){
+    try{
+     blob=await r.blob()
+     const bytes=Number(r.headers.get('X-Mundo-Bytes'))
+     if(!blob.size||(bytes&&bytes!==blob.size)||!await validVideo(blob,item,signal))blob=null
+    }catch(e){blob=null;if(!download)throw e}
+   }
+   assertActive(signal)
+   if(!blob&&download){
     const timer=setTimeout(()=>download.abort(),300000)
     try{
      r=await fetch(key,{signal,cache:'no-store'})
      if(r.status!==200||!r.headers.get('Content-Type')?.startsWith(item.type+'/'))throw Error('Archivo no disponible')
      // Read the complete response before committing it, even on a connection that ends early.
-     const blob=await r.blob()
+     blob=await r.blob()
      const expected=Number(r.headers.get('Content-Length'))
      if(!blob.size||(expected&&!r.headers.has('Content-Encoding')&&expected!==blob.size))throw Error('Archivo incompleto')
+     if(!await validVideo(blob,item,signal))throw Error('Vídeo dañado')
      assertActive(signal)
      const headers={'Content-Type':blob.type,'X-Mundo-Bytes':String(blob.size),
       'X-Mundo-Name':encodeURIComponent(Array.from(item.name||item.id,c=>c.length===1&&/[\uD800-\uDFFF]/.test(c)?'�':c).join('')),
       'X-Mundo-Sent-At':r.headers.get('X-Mundo-Sent-At')||String(Date.now())}
      await store.put(key,new Response(blob,{headers}))
-     r=await store.match(key)
     }finally{clearTimeout(timer)}
    }
-   if(!r)throw Error('Falta el archivo local')
-   const blob=await r.blob()
+   if(!blob)throw Error('Falta el archivo local o está dañado')
    assertActive(signal)
-   if(!blob.size)throw Error('Archivo vacío')
    urls.set(item.id,URL.createObjectURL(blob))
    progress?.(urls.size)
   }

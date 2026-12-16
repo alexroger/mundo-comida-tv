@@ -28,6 +28,29 @@ const allowed=['image/jpeg','image/webp','image/png','video/mp4']
 function need(v,msg='Datos no válidos',status=400){if(!v)throw Object.assign(Error(msg),{status})}
 const key=id=>typeof id==='string'&&/^u[a-z0-9]{6,36}$/.test(id)
 const text=(s,n)=>typeof s==='string'&&s.length<=n
+function attachment(name,mime){
+ const ext={'image/svg+xml':'svg','image/jpeg':'jpg','image/png':'png','image/webp':'webp','video/mp4':'mp4'}[mime]
+ let file=name.toWellFormed().replace(/[\x00-\x1f\x7f/\\:"*?<>|\u202a-\u202e\u2066-\u2069]/g,'_').trim().replace(/^\.+/,'')||'archivo'
+ if(!file.toLowerCase().endsWith('.'+ext)&&!(ext==='jpg'&&/\.jpeg$/i.test(file)))file+='.'+ext
+ const ascii=file.normalize('NFD').replace(/\p{M}/gu,'').replace(/[^\x20-\x7e]|%/g,'_')
+ const utf=encodeURIComponent(file).replace(/['()*]/g,c=>'%'+c.charCodeAt(0).toString(16))
+ return 'attachment; filename="'+ascii+'"; filename*=UTF-8\'\''+utf
+}
+// SHA-256 of consecutive 2 MiB SHA-256 digests. Bound memory on both server and TV.
+async function videoProof(file){
+ const f=await fs.promises.open(file,'r'),buf=Buffer.allocUnsafe(2*1024*1024),hash=createHash('sha256')
+ try{
+  let used=0
+  for(;;){
+   const {bytesRead}=await f.read(buf,used,buf.length-used,null)
+   used+=bytesRead
+   if(used===buf.length||(!bytesRead&&used)){
+    hash.update(createHash('sha256').update(buf.subarray(0,used)).digest());used=0
+   }
+   if(!bytesRead)return hash.digest('hex')
+  }
+ }finally{await f.close()}
+}
 function validate(d,dir){
  need(Array.isArray(d?.tvs)&&Array.isArray(d.places)&&d.places.every(n=>text(n,60)&&n.trim())&&Array.isArray(d.media)&&Array.isArray(d.events))
  const ids=new Set()
@@ -86,6 +109,17 @@ export function application({dir,password,secure=false}){
  let state=sqlite.state
  function save(s){sqlite.persist(s,s.rev===state.rev?'Vinculación':'Edición');state=s}
  const cookie=(k,v,age)=>k+'='+v+'; Path=/; Max-Age='+age+'; HttpOnly; SameSite=Strict'+(secure?'; Secure':'')
+ const proofs=new Map()
+ async function verifiedItem(m){
+  if(m.type!=='video')return m
+  const file=join(dir,m.id),info=await fs.promises.stat(file)
+  const stamp=info.ino+'-'+info.mtimeMs+'-'+info.size
+  if(proofs.get(m.id)?.stamp!==stamp){
+   const pending=videoProof(file).catch(e=>{proofs.delete(m.id);throw e})
+   proofs.set(m.id,{stamp,pending})
+  }
+  return {...m,proof:await proofs.get(m.id).pending}
+ }
  function serveFile(req,file,mime){
   const n=fs.statSync(file).size,r=req.headers.get('range')
   const h={'X-Mundo-Sent-At':String(Date.now()),'Content-Type':mime,'Accept-Ranges':'bytes','Cache-Control':'private, max-age=86400'}
@@ -159,7 +193,10 @@ export function application({dir,password,secure=false}){
    const t=db.tvs.find(t=>t.id===id)
    const active=[...db.events].reverse().find(e=>e.ids.includes(id)&&e.start<=now&&now<e.end)||t
    const used=new Set(active.zones.flatMap(z=>z.items.map(m=>m.id)))
-   return json({watch,storage,release,binding:binding(),widgets:t.widgets,control:sqlite.controls[id]||defaults(),layout:active.layout,axis:active.axis,zones:active.zones,rotation:t.rotation,media:db.media.filter(m=>used.has(m.id))})
+   const media=db.media.filter(m=>used.has(m.id))
+   if(b.verifyV===1)for(let i=0;i<media.length;i++)media[i]=await verifiedItem(media[i])
+   if(state.devices[id]!==device)return json({expired:true})
+   return json({watch,storage,release,binding:binding(),widgets:t.widgets,control:sqlite.controls[id]||defaults(),layout:active.layout,axis:active.axis,zones:active.zones,rotation:t.rotation,media})
   }
   if(p.startsWith('/media/')){
    const name=p.slice(7)
@@ -168,6 +205,18 @@ export function application({dir,password,secure=false}){
    return serveFile(req,join(dir,name),fs.readFileSync(join(dir,name+'.type'),'utf8'))
   }
   need(admin,'Inicia sesión',401)
+  if(p.startsWith('/api/download/')){
+   need(['GET','HEAD'].includes(req.method),'Método no permitido',405)
+   const m=db.media.find(m=>m.id===p.slice('/api/download/'.length))
+   need(m,'Archivo no encontrado',404)
+   const sample=seed.media.find(x=>x.id===m.id)
+   const file=sample?join(pub,sample.url):join(dir,m.id)
+   const mime=sample?'image/svg+xml':fs.readFileSync(file+'.type','utf8')
+   const response=serveFile(req,file,mime)
+   response.headers.set('Content-Disposition',attachment(m.name,mime))
+   response.headers.set('Cache-Control','private, no-store')
+   return response
+  }
   if(p==='/api/storage'&&post){
    const b=await body(),screen=b.id
    const view=viewFor(screen),deviceTag=digest('inventory:'+state.devices[screen]).slice(0,20)

@@ -91,3 +91,11 @@ La aplicación sirve el reproductor común desde `/tv`. Tras este primer desplie
 En Locales, la versión y el estado de inicio proceden del reproductor conectado. El ajuste de inicio automático no certifica que el fabricante lo permita. «Actualizar ahora» pide una recarga de la sesión actual. La orden no se vuelve a ejecutar en la sesión siguiente. La recarga reinicia la secuencia y el navegador puede pedir que se reactive la pantalla completa. Una TV cerrada o apagada tendrá que abrir el reproductor para recibir cambios.
 
 Los permisos y el código nativo siguen dependiendo del instalador de cada plataforma. Para un nuevo APK incrementa versionCode, actualiza versionName y el indicador MundoTV del agente de usuario. Ejecuta `bash android/build.sh` con JDK 17, Android SDK 36, `KS_PATH` y `KS_PASS_FILE` apuntando al almacén de firma protegido y al fichero de contraseña, fuera del repositorio. El script comprueba la huella pública de `android/certificate.sha256` antes de publicar el APK en downloads. Conserva una copia privada y segura de la firma. No se incluye en el despliegue.
+
+### Biblioteca y reproducción
+
+Pulsa la miniatura para ver la imagen o reproducir el vídeo original con los controles del navegador. «Descargar» guarda el archivo sin convertirlo. Ambas acciones dejan intacta la programación. La descarga de originales está reservada a la sesión de oficina.
+
+Cada zona con un único vídeo en bucle reutiliza el reproductor. Entre vídeos consecutivos se conserva una imagen fija durante el cambio cuando el dispositivo permite capturarla. En equipos con Web Crypto y Blob.arrayBuffer se comprueban los vídeos en bloques de 2 MiB al preparar la lista y al leer la copia local. Una copia que no coincide se vuelve a solicitar con conexión. La comprobación de bytes no detecta problemas del códec ni errores visuales del decodificador.
+
+El mando indica las dimensiones del vídeo y, si el navegador facilita el dato, los fotogramas perdidos. Para investigar una imagen dañada, anota el archivo, el segundo del fallo y si ocurre también al reproducir el original descargado.
