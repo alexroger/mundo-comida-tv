@@ -28,6 +28,7 @@ function snapshot(){
 }
 
 /*LOCAL_MEDIA*/
+/*WEB_UPDATE*/
 if('serviceWorker' in navigator)navigator.serviceWorker.register('/tv-worker.js',{scope:'/tv'}).catch(()=>{})
 let sources=new Map(),mode='',planKey='',loading=null,desired='',queue=Promise.resolve(),retry=0,localState='',savedControl=''
 const setStatus=text=>{localState=text;if(!last)el('instruction').textContent=text}
@@ -120,12 +121,26 @@ function reportStorage(plan,key,instructions){
   }finally{clearTimeout(timer)}
  }).catch(()=>{}).finally(()=>{reporting=false})
 }
+let syncBusy=false,syncTimer,repeatOnReturn=false
+function resumePlayer(){
+ if(document.hidden)return
+ if(control)stop.set?.(control)
+ if(syncBusy){repeatOnReturn=true;return}
+ clearTimeout(syncTimer);sync()
+}
+document.addEventListener?.('visibilitychange',resumePlayer)
+window.addEventListener?.('pageshow',e=>{if(e.persisted)resumePlayer()})
+window.addEventListener?.('online',resumePlayer)
+window.addEventListener?.('mundotvresume',resumePlayer)
+document.addEventListener?.('webOSRelaunch',resumePlayer)
 async function sync(){
+ if(syncBusy||reloading)return
+ syncBusy=true
  const ac=new AbortController(),timeout=setTimeout(()=>ac.abort(),last?18000:5000)
  try{
-  const r=await fetch('/api/poll',{method:'POST',headers:{'X-Mundo':'1'},body:JSON.stringify({storageV:1,error,frame:snapshot(),applied:control?.version||0,audioBlocked:stop.blocked?.()||false,localState}),signal:ac.signal,cache:'no-store'})
+  const r=await fetch('/api/poll',{method:'POST',headers:{'X-Mundo':'1'},body:JSON.stringify({storageV:1,runtime:runtimeReport(),error,frame:snapshot(),applied:control?.version||0,audioBlocked:stop.blocked?.()||false,localState}),signal:ac.signal,cache:'no-store'})
   if(!r.ok)throw Error()
-  const {control:next,watch:requested,storage,...p}=await r.json()
+  const {control:next,watch:requested,storage,release,...p}=await r.json()
   if(p.expired){loading?.abort();try{await caches.delete(localStore)}catch{};location.reload();return}
   watch=!!requested
   const key=JSON.stringify([p,next?.restart])
@@ -137,10 +152,15 @@ async function sync(){
   }
   schedulePlan(p,key)
   reportStorage(p,key,storage)
+  await checkUpdate(release)
  }catch{
   await recover()
   if(!last&&!loading)el('instruction').textContent='Sin conexión. Reintentando…'
- }finally{clearTimeout(timeout);setTimeout(sync,wait)}
+ }finally{
+  syncBusy=false;clearTimeout(timeout);clearTimeout(syncTimer)
+  if(!reloading)syncTimer=setTimeout(sync,repeatOnReturn?0:wait)
+  repeatOnReturn=false
+ }
 }
 function full(){if(control)stop.set?.(control);if(!document.fullscreenElement&&document.documentElement.requestFullscreen)document.documentElement.requestFullscreen().catch(()=>{})}
 document.onclick=full;document.onkeydown=e=>{if(e.key==='Enter'||e.keyCode===13)full()};sync()

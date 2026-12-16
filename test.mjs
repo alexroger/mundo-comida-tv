@@ -442,3 +442,132 @@ test('Locales ofrece cuatro guías, vídeos y diálogos con nombres escapados',(
  db.tvs=[];db.places=[];render();assert.match(main.innerHTML,/primer establecimiento/)
  `,env)
 })
+
+test('Versiones en los cuatro sistemas y recarga limitada a la sesión de la TV elegida',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'mc-version-')),password=randomBytes(18).toString('hex')
+ const handle=application({dir,password})
+ const request=(path,body,cookie='',ua='')=>handle(new Request('https://gestiontv.bebyte.net/'+path,{method:body?'POST':'GET',headers:{cookie,'x-mundo':'1','user-agent':ua},body:body?JSON.stringify(body):undefined}))
+ const cookie=r=>r.headers.get('set-cookie').split(';')[0]
+ try{
+  const admin=cookie(await request('api/login',{user:'oficina.central',password}))
+  const state=()=>request('api/state',null,admin).then(r=>r.json())
+  const {webBuild:build}=await state()
+  const page=await request('tv')
+  assert.match(build,/^[a-f0-9]{12}$/)
+  assert.equal(page.headers.get('X-Mundo-Version'),build)
+  assert.ok((await page.text()).includes("const webBuild='"+build+"'"))
+  const join=async id=>{
+   const r=await request('api/poll',{}),{pin}=await r.json()
+   assert.equal((await request('api/pair',{pin,id},admin)).status,200)
+   return cookie(r)
+  }
+  const one=await join('s0'),two=await join('s1')
+  const ask={action:'reloadWeb',id:'s0',page:'session-1'}
+  assert.equal((await request('api/control',ask,admin)).status,409)
+  assert.ok(!(await (await request('api/poll',{},one)).json()).release)
+  const poll=async(c,ua='',page='session-1')=>(await request('api/poll',{runtime:{page,build,status:''}},c,ua)).json()
+  for(const [ua,platform] of [['Web0S.TV-2025','LG webOS'],['Tizen 7.0','Samsung Tizen'],['MundoTV/2.0 AndroidTV Auto/off Start/manual','Android TV'],['MundoTV/2.0 FireTV Auto/on Start/boot','Fire TV']]){
+   const out=await poll(one,ua)
+   assert.equal(out.release.build,build)
+   assert.equal((await state()).health.s0.runtime.platform,platform)
+  }
+  const report=(await state()).health.s0.runtime
+  assert.ok(report.boot&&report.automatic)
+  assert.equal(report.apk,'2.0')
+  assert.equal((await request('api/control',ask,one)).status,401)
+  assert.equal((await request('api/control',ask,admin)).status,200)
+  assert.equal((await poll(two)).release.reload,undefined)
+  assert.equal((await poll(one)).release.reload,ask.page)
+  assert.equal((await state()).health.s0.reloading,true)
+  assert.equal((await poll(one,'','session-2')).release.reload,undefined)
+  assert.equal((await state()).health.s0.reloading,false)
+  assert.equal((await request('api/control',ask,admin)).status,409)
+ }finally{handle.close();rmSync(dir,{recursive:true,force:true})}
+})
+
+test('Un cambio web se verifica antes de recargar y una descarga incompleta no interrumpe el contenido',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'mc-upgrade-')),handle=application({dir,password:randomBytes(18).toString('hex')})
+ try{
+  const response=await handle(new Request('https://gestiontv.bebyte.net/tv'))
+  const build=response.headers.get('X-Mundo-Version'),body=await response.text()
+  const runtime=readFileSync('public/player-update.js','utf8').replace('__MCTV_BUILD__','bbbb11112222')
+  let reloads=0,downloads=0,stored=0
+  const load=(content,active=true)=>{
+   const caches={open:async name=>({put:async(key,r)=>{
+    assert.equal(name,'mundo-shell-v1');assert.equal(key,'/tv');assert.equal(await r.text(),body);stored++
+   }})}
+   const env={document:{hidden:false},location:{reload(){reloads++}},navigator:{serviceWorker:{controller:active}},caches,window:{caches},AbortController,clearTimeout,setTimeout,
+    fetch:async path=>{assert.equal(path,'/tv');downloads++;return new Response(content,{headers:response.headers})}}
+   return vm.runInNewContext('let loading=false,reporting=false;'+runtime+';({checkUpdate,runtimeReport,busy:v=>loading=v})',env)
+  }
+  const bad=load(body.slice(0,-14))
+  await bad.checkUpdate({build});await bad.checkUpdate({build});await bad.checkUpdate({build})
+  assert.equal(reloads,0);assert.equal(stored,0);assert.equal(downloads,1);assert.equal(bad.runtimeReport().status,'retry')
+  const next=load(body)
+  await next.checkUpdate({build:next.runtimeReport().build})
+  await next.checkUpdate({build})
+  next.busy(true);await next.checkUpdate({build});assert.equal(downloads,1)
+  next.busy(false);await next.checkUpdate({build});await next.checkUpdate({build})
+  assert.equal(downloads,2);assert.equal(reloads,1);assert.equal(stored,1)
+  const offline=load(body,false)
+  await offline.checkUpdate({build,reload:offline.runtimeReport().page});assert.equal(reloads,2)
+  assert.equal(stored,1)
+ }finally{handle.close();rmSync(dir,{recursive:true,force:true})}
+})
+
+test('Al volver del modo de espera se reanuda el vídeo y se consulta el panel sin perder los ajustes',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'mc-wake-')),handle=application({dir,password:randomBytes(18).toString('hex')})
+ try{
+  const js=script(await (await handle(new Request('https://gestiontv.bebyte.net/tv'))).text())
+  const events={},calls=[],addEventListener=(key,cb)=>events[key]=cb
+  const document={hidden:true,addEventListener,getElementById:()=>({})}
+  const env={document,window:{addEventListener},navigator:{},calls,clearTimeout(){}}
+  vm.runInNewContext(js.slice(0,js.lastIndexOf('sync()'))+"control={paused:true};stop.set=c=>calls.push(c.paused);sync=()=>calls.push('sync')",env)
+  events.visibilitychange();assert.deepEqual(calls,[])
+  document.hidden=false
+  for(const name of ['visibilitychange','webOSRelaunch','mundotvresume','online'])events[name]()
+  events.pageshow({persisted:true})
+  assert.deepEqual(calls,Array(5).fill([true,'sync']).flat())
+ }finally{handle.close();rmSync(dir,{recursive:true,force:true})}
+})
+
+test('El reproductor enlazado procesa una recarga real una sola vez sin borrar archivos',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'mc-reload-')),password=randomBytes(18).toString('hex')
+ const handle=application({dir,password})
+ const site='https://gestiontv.bebyte.net'
+ const request=(path,body,cookie='')=>handle(new Request(site+path,{method:body?'POST':'GET',headers:{cookie,'x-mundo':'1'},body:body?JSON.stringify(body):undefined}))
+ const cookie=r=>r.headers.get('set-cookie').split(';')[0]
+ try{
+  const admin=cookie(await request('/api/login',{user:'oficina.central',password}))
+  const state=()=>request('/api/state',null,admin).then(r=>r.json())
+  const login=await request('/api/poll',{}),tv=cookie(login)
+  const {pin}=await login.json()
+  await request('/api/pair',{pin,id:'s0'},admin)
+  const {db,rev}=await state()
+  db.tvs[0].zones[0].items=[{id:'m0',seconds:10}]
+  assert.equal((await request('/api/state',{rev,db},admin)).status,200)
+  const js=script(await (await request('/tv')).text())
+  const files=new Map()
+  const cache={match:async k=>files.get(k)?.clone(),put:async(k,v)=>files.set(k,v.clone()),keys:async()=>Array.from(files.keys(),k=>new Request(new URL(k,site)))}
+  const caches={open:async()=>cache}
+  let downloaded=0,reloaded=0
+  const fetch=(path,o={})=>{
+   const url=new URL(path,site)
+   if(url.pathname.includes('poster'))downloaded++
+   return request(url.pathname,o.body?JSON.parse(o.body):undefined,tv)
+  }
+  const start=()=>vm.runInNewContext(js.slice(0,js.lastIndexOf('sync()'))+'playback=()=>()=>{}; (async()=>{await sync();await queue})',{
+    document:{getElementById:()=>({style:{},replaceChildren(){}})},location:{origin:site,reload(){reloaded++}},navigator:{},window:{caches},caches,
+    localStorage:{setItem(){},getItem(){}},fetch,URL,AbortController,Response,setTimeout(){},clearTimeout(){}
+  })
+  const run=start()
+  await run();await run()
+  const page=(await state()).health.s0.runtime.page
+  assert.equal((await request('/api/control',{id:'s0',action:'reloadWeb',page},admin)).status,200)
+  await run();await run()
+  assert.equal(reloaded,1)
+  const reopened=start()
+  await reopened();await reopened()
+  assert.equal(downloaded,1);assert.equal(reloaded,1);assert.equal((await state()).health.s0.reloading,false)
+ }finally{handle.close();rmSync(dir,{recursive:true,force:true})}
+})

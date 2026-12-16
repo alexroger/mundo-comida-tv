@@ -11,10 +11,19 @@ const root=dirname(fileURLToPath(import.meta.url)),pub=join(root,'public')
 const read=name=>fs.readFileSync(join(pub,name),'utf8')
 const main=read('index.html').replace('const SERVER=false','const SERVER=true')
 const css=[...main.matchAll(/<style>([\s\S]*?)<\/style>/g)].map(m=>m[1]).join('\n')
-const player=read('tv.html').replace('/*LOCAL_MEDIA*/',()=>read('local-media.js')).replace('/*STYLE*/',()=>css).replace('/*PLAYER*/',()=>main.split('// PLAYER START')[1].split('// PLAYER END')[0])
+const template=read('tv.html').replace('/*WEB_UPDATE*/',()=>read('player-update.js')).replace('/*LOCAL_MEDIA*/',()=>read('local-media.js')).replace('/*STYLE*/',()=>css).replace('/*PLAYER*/',()=>main.split('// PLAYER START')[1].split('// PLAYER END')[0])
 const {seed,changeFleet}=Function('const SERVER=true;'+main.slice(main.indexOf('function initial()'),main.indexOf('const uid='))+';return {seed:initial(),changeFleet}')()
 const token=()=>randomBytes(32).toString('hex')
 const digest=s=>createHash('sha256').update(s).digest('hex')
+const webBuild=digest(template+'\n'+read('tv-worker.js')).slice(0,12)
+const player=template.replaceAll('__MCTV_BUILD__',webBuild)
+function runtimeInfo(value,agent){
+ if(!value||typeof value.build!=='string'||!/^[a-f0-9]{12}$/.test(value.build)||typeof value.page!=='string'||!/^[a-z0-9-]{6,45}$/.test(value.page))return null
+ const native=agent.match(/MundoTV\/([0-9.]{1,10}) (FireTV|AndroidTV) Auto\/(on|off) Start\/(boot|manual)/)
+ const platform=native?(native[2]==='FireTV'?'Fire TV':'Android TV'):/Tizen/i.test(agent)?'Samsung Tizen':/web[o0]s/i.test(agent)?'LG webOS':/AFT|FireTV/i.test(agent)?'Fire TV':/Android/i.test(agent)?'Android':'Web'
+ return {build:value.build,page:value.page,status:['waiting','downloading','retry'].includes(value.status)?value.status:'',
+  platform,apk:native?.[1],automatic:native?native[3]==='on':null,boot:native?.[4]==='boot'}
+}
 const allowed=['image/jpeg','image/webp','image/png','video/mp4']
 function need(v,msg='Datos no válidos',status=400){if(!v)throw Object.assign(Error(msg),{status})}
 const key=id=>typeof id==='string'&&/^u[a-z0-9]{6,36}$/.test(id)
@@ -111,7 +120,7 @@ export function application({dir,password,secure=false}){
   if(p==='/')return html(admin?main:read('login.html'))
   if(p==='/password.js')return new Response(read('password.js'),{headers:{'Content-Type':'text/javascript; charset=utf-8'}})
   if(p==='/tv-worker.js')return new Response(read('tv-worker.js'),{headers:{'Content-Type':'text/javascript; charset=utf-8'}})
-  if(p==='/tv'){const r=html(player);r.headers.set('X-Mundo-Player','1');return r}
+  if(p==='/tv'){const r=html(player);r.headers.set('X-Mundo-Player','1');r.headers.set('X-Mundo-Version',webBuild);return r}
   if(p==='/mundo-comida.png'||/^\/poster[0-5]\.svg$/.test(p))return serveFile(req,join(pub,p.slice(1)),p.endsWith('png')?'image/png':'image/svg+xml')
   if(p==='/api/login'&&post){
    limit(8);const b=await body()
@@ -139,6 +148,10 @@ export function application({dir,password,secure=false}){
    }
    if(state.devices[id]!==device)return json({expired:true})
    sqlite.ping(id,now,String(b.error||'').slice(0,120))
+   const runtime=runtimeInfo(b.runtime,req.headers.get('user-agent')||'')
+   health[id].runtime=runtime
+   const reload=sqlite.controls[id]?.reloadPage
+   const release=runtime?{build:webBuild,reload:reload===runtime.page?reload:undefined}:undefined
    const storage=b.storageV===1?{inspect:inspections.has(id),cleanup:sqlite.hasPending(id)?executable(viewFor(id)):null}:undefined
    const watch=viewingUntil>now
    const frame=watch&&text(b.frame,170000)&&/^data:image\/jpeg;base64,[a-zA-Z0-9+/=]+$/.test(b.frame)?b.frame:null
@@ -146,7 +159,7 @@ export function application({dir,password,secure=false}){
    const t=db.tvs.find(t=>t.id===id)
    const active=[...db.events].reverse().find(e=>e.ids.includes(id)&&e.start<=now&&now<e.end)||t
    const used=new Set(active.zones.flatMap(z=>z.items.map(m=>m.id)))
-   return json({watch,storage,binding:binding(),widgets:t.widgets,control:sqlite.controls[id]||defaults(),layout:active.layout,axis:active.axis,zones:active.zones,rotation:t.rotation,media:db.media.filter(m=>used.has(m.id))})
+   return json({watch,storage,release,binding:binding(),widgets:t.widgets,control:sqlite.controls[id]||defaults(),layout:active.layout,axis:active.axis,zones:active.zones,rotation:t.rotation,media:db.media.filter(m=>used.has(m.id))})
   }
   if(p.startsWith('/media/')){
    const name=p.slice(7)
@@ -190,7 +203,13 @@ export function application({dir,password,secure=false}){
    const b=await body(),id=b.id
    need(db.tvs.some(t=>t.id===id)&&state.devices[id],'Vincula la pantalla antes de usar el mando.')
    const control={...(sqlite.controls[id]||defaults())}
-   if(b.action==='restart'){control.restart++;control.paused=false}
+   if(b.action==='reloadWeb'){
+    const current=health[id]
+    need(current?.runtime&&Date.now()-current.last<35000,'Vuelve a abrir la aplicación en la TV para activar las actualizaciones.',409)
+    need(current.runtime.page===b.page,'La TV ya ha cambiado de sesión. Actualiza el panel.',409)
+    control.reloadPage=current.runtime.page
+   }
+   else if(b.action==='restart'){control.restart++;control.paused=false}
    else if(b.action==='volume'){need(Number.isInteger(b.value)&&b.value>=0&&b.value<=100);control.volume=b.value}
    else if(['muted','paused'].includes(b.action)&&typeof b.value==='boolean')control[b.action]=b.value
    else need(false)
@@ -233,7 +252,10 @@ export function application({dir,password,secure=false}){
     need(JSON.stringify(b.db.places)===JSON.stringify(state.db.places)&&b.db.tvs.length===state.db.tvs.length&&b.db.tvs.every((t,i)=>t.id===state.db.tvs[i].id),'Gestiona los locales y las altas o bajas de TV desde Locales.')
     save({...state,db:b.db,rev:state.rev+1});return json({rev:state.rev})
    }
-   return json({db,rev:state.rev,health:Object.fromEntries(Object.keys(state.devices).map(k=>[k,health[k]||{last:0}]))})
+   return json({db,rev:state.rev,webBuild,health:Object.fromEntries(Object.keys(state.devices).map(k=>{
+    const h=health[k]||{last:0}
+    return [k,{...h,reloading:!!h.runtime&&h.runtime.page===sqlite.controls[k]?.reloadPage}]
+   }))})
   }
   if((p==='/api/pair'||p==='/api/unpair')&&post){
    const {id,pin,rev,model}=await body()

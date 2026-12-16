@@ -15,5 +15,10 @@ document.forms[0].onsubmit=function(e){e.preventDefault();connect()}
 document.onkeydown=function(e){clearTimeout(timer);message.textContent='';if(e.keyCode===40)button.focus();if(e.keyCode===38)input.focus()}
 input.oninput=function(){clearTimeout(timer)}
 try{input.value=localStorage.getItem('panel')||''}catch(e){}
-if(!input.value)input.value="https://gestiontv.bebyte.net";else if(input.value){message.textContent='Conexión automática en 5 segundos. Pulsa una tecla para cambiar el servidor.';timer=setTimeout(connect,5000)}
+if(!input.value){
+ input.value="https://gestiontv.bebyte.net";
+ message.textContent='Conexión automática en 3 segundos. Pulsa una tecla para cambiar el servidor.';
+ timer=setTimeout(connect,3000)
+}else connect()
+document.addEventListener('webOSRelaunch',connect)
 </script></html>

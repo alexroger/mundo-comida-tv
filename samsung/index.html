@@ -4,9 +4,12 @@
 <body><h1>Mundo Comida TV</h1><p id="status">Conectando con la oficina central…</p>
 <button autofocus onclick="start()">Volver a intentar</button>
 <script>
+var retry;
 var url='https://gestiontv.bebyte.net/tv';
 function start(){
+ clearTimeout(retry);
  if(navigator.onLine===false){
+  retry=setTimeout(start,5000);
   document.getElementById('status').textContent='Comprueba la conexión a Internet y pulsa Aceptar.';
   return;
  }
@@ -16,6 +19,7 @@ document.addEventListener('keydown',function(e){
  if(e.keyCode===10009&&window.tizen)tizen.application.getCurrentApplication().exit();
  if(e.keyCode===13)start();
 });
+document.addEventListener('visibilitychange',function(){if(!document.hidden)start()});
 window.addEventListener('online',start);
 start();
 </script></body></html>

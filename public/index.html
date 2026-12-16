@@ -42,6 +42,10 @@ button.diskLink:hover{background:#e2f1ee}
 .guide .watch{background:#fff5ee;padding:14px;border-radius:10px}.watch a{color:#972e26}.watch small{margin-top:6px}.guide h3{font-size:17px}
 @media(max-width:1120px){.packages{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:620px){.packages{grid-template-columns:1fr}.package{display:grid;grid-template-columns:1fr auto;align-items:center}.package small{grid-column:1/-1}.package .actions{grid-area:1/2;flex-direction:column;align-items:flex-end;gap:4px;margin:0}.site .actions{gap:5px}.site button{padding:8px;font-size:13px}.site button svg{display:none}.installers,.site{padding:14px}.site h2{font-size:19px}.tvrow>.grow{flex-wrap:wrap}.site .tvrow .grow .grow{flex-basis:45%}}
+.site .webState{flex:1 0 100%;padding:11px 14px;background:#f1f7f6;color:#195850;border-radius:10px;font-size:14px}
+.site .webState .grow{flex:1 1 190px}.site .refreshWeb{color:var(--teal);border-color:#b4d7d2}
+.releaseIntro{margin-top:14px;color:#114540;font-size:14px}.releaseIntro p{margin-top:3px}
+.guide ul{margin:0;padding-left:22px}.guide li{overflow-wrap:anywhere}
 </style>
 <body><header><div class="top"><img class="brand" alt="Grupo Mundo Comida" src="mundo-comida.png"><nav></nav><div class="office"><div class="avatar">MC</div><div>Oficina central<small>Grupo Mundo Comida</small></div></div></div></header>
 <main></main><dialog id="modal"></dialog><div role="status" id="toast" hidden></div>
@@ -62,7 +66,7 @@ link:'M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7 0l-3 3a5 5 0
 function ic(k){return '<svg aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="'+icons[k]+'"/></svg>'}
 const esc=x=>String(x??'').replace(/[<>"'&]/g,k=>'&#'+k.charCodeAt(0)+';')
 function btn(icon,label,fn,cls='',tip=''){return '<button type="button" class="'+cls+'" '+(tip?'title="'+tip+'" aria-label="'+tip+'"':'')+' onclick="'+fn+'">'+(icon?ic(icon):'')+label+'</button>'}
-let timer,playerTimer,tab=0,filter=-1,db,urls={},health={},rev=0
+let serverBuild="",timer,playerTimer,tab=0,filter=-1,db,urls={},health={},rev=0
 let places=['La Juana','Limoncello','Inboxe','Casa DBandeira']
 const label=t=>places[t.place]+' · '+t.name
 function initial(){
@@ -458,24 +462,24 @@ function playerStatus(t){
 }
 function head(title,sub,buttons=''){return '<div class="head"><div><h1>'+title+'</h1><p>'+sub+'</p></div><div class="actions">'+buttons+'</div></div>'}
 const installers=[
- {title:'Fire TV',note:'Limoncello · Fire OS 8',file:'MundoComidaTV.apk',video:'rWj3MjWVVAM',channel:'NASeros',topic:'Instalar aplicaciones externas en Fire TV. El vídeo usa un Fire TV Stick anterior. En la Xiaomi pueden cambiar los menús.',
+ {title:'Fire TV',note:'Limoncello · APK 2.0 · Inicio configurable',file:'MundoComidaTV.apk',video:'rWj3MjWVVAM',channel:'NASeros',topic:'Instalar aplicaciones externas en Fire TV. El vídeo usa un Fire TV Stick anterior. En la Xiaomi pueden cambiar los menús.',
   docs:'https://developer.amazon.com/docs/fire-tv/connecting-adb-to-device',source:'Conexión por ADB · Amazon',
   steps:[
    'Descarga el APK en un ordenador conectado a la misma red de confianza que la TV. Instala las <a class="helpLink" target="_blank" rel="noopener noreferrer" href="https://developer.android.com/tools/releases/platform-tools?hl=es">herramientas de Android (Platform Tools)</a>.',
    'En Ajustes, abre «Mi Fire TV» o «Dispositivo y software» y busca «Acerca de». Anota la IP en «Red». Si no ves las opciones para desarrolladores, selecciona el nombre del aparato y pulsa siete veces el botón central del mando.',
    'Vuelve atrás y activa «Depuración ADB» en las opciones para desarrolladores. En el ordenador abre un terminal en la carpeta del APK, con adb en el PATH. Sustituye IP_TV por la dirección del televisor.<code>adb connect IP_TV:5555</code>',
    'Acepta en la TV solo la conexión de tu ordenador. Instala el archivo y desconecta.<code>adb -s IP_TV:5555 install -r MundoComidaTV.apk</code><code>adb disconnect IP_TV:5555</code>',
-   'Desactiva la depuración ADB. En Aplicaciones, abre Mundo Comida TV y pulsa «Conectar».'
+   'Desactiva la depuración ADB. En Aplicaciones, abre Mundo Comida TV 2. Deja marcada la opción de inicio automático y pulsa «Conectar».'
   ],warning:'Para Fire OS compatible con APK, como el de Limoncello. Si el dispositivo usa Vega OS o bloquea la instalación, prueba el navegador.'},
- {title:'Android TV / Google TV',note:'Android 7 o posterior · USB',file:'MundoComidaTV.apk',video:'e8L2dOYBISQ',channel:'DeVaSeR Reviews',topic:'Cómo instalar aplicaciones en Android TV. Para el APK externo sigue los pasos de esta guía.',
+ {title:'Android TV / Google TV',note:'APK 2.0 · Inicio configurable',file:'MundoComidaTV.apk',video:'e8L2dOYBISQ',channel:'DeVaSeR Reviews',topic:'Cómo instalar aplicaciones en Android TV. Para el APK externo sigue los pasos de esta guía.',
   docs:'https://developer.android.com/tools/adb?hl=es',source:'Instalación alternativa por ADB · Android',
   steps:[
    'Descarga el APK en el ordenador y cópialo en una memoria USB. Conéctala a la TV.',
    'En la TV, abre un gestor de archivos. Si no tienes uno, descarga uno de confianza desde Google Play. Selecciona la memoria USB y abre MundoComidaTV.apk.',
    'Si aparece un aviso, permite a ese gestor instalar aplicaciones desconocidas. Si tu modelo lo exige, activa antes las opciones para desarrolladores pulsando siete veces «Compilación» en Ajustes → Sistema → Información.',
-   'Pulsa «Instalar» y abre Mundo Comida TV. Revoca el permiso de instalación del gestor de archivos y pulsa «Conectar» en el reproductor.'
+   'Pulsa «Instalar» y abre Mundo Comida TV 2. Revoca el permiso de instalación del gestor de archivos y pulsa «Conectar» en el reproductor.'
   ],warning:'Paquete de prueba. Si no hay puerto USB o el televisor impide instalar el APK, puedes usar el navegador.'},
- {title:'LG webOS',note:'La Juana · Modo de desarrollo',file:'MundoComidaLG.ipk',video:'UxHti1FlI_s',channel:'AVPasión',topic:'El ejemplo instala Kodi con Developer Mode. Usa el archivo MundoComidaLG.ipk en el paso de instalación.',
+ {title:'LG webOS',note:'La Juana · Acceso rápido',file:'MundoComidaLG.ipk',video:'UxHti1FlI_s',channel:'AVPasión',topic:'El ejemplo instala Kodi con Developer Mode. Usa el archivo MundoComidaLG.ipk en el paso de instalación.',
   docs:'https://webostv.developer.lge.com/develop/getting-started/developer-mode-app',source:'Developer Mode · LG',
   steps:[
    'Descarga el IPK en el ordenador. En la tienda de la TV, instala «Developer Mode» e inicia sesión con una cuenta de desarrollador de LG.',
@@ -483,7 +487,7 @@ const installers=[
    'En la misma red, añade la TV en webOS Dev Manager para ordenador, como en el vídeo. Introduce su IP y la clave. En «Apps», pulsa «Install» y elige MundoComidaLG.ipk.',
    'Abre Mundo Comida TV y pulsa «Conectar». Repite el proceso con la segunda TV de La Juana. Comprueba qué código corresponde a cada pantalla.'
   ],warning:'Instalación de prueba. Renueva la sesión en Developer Mode con «Extend» antes de que caduque. Al desactivarse este modo se eliminan las aplicaciones de prueba.'},
- {title:'Samsung Tizen',note:'WGT sin firmar · Requiere certificado',file:'MundoComidaSamsung.wgt',video:'Ydhv4KlRb4Y',channel:'Samsung España',topic:'Recorrido por la tienda Samsung Apps. El vídeo solo muestra la tienda. Para este WGT hace falta firmar el proyecto desde el ordenador.',
+ {title:'Samsung Tizen',note:'WGT sin firmar · Última aplicación',file:'MundoComidaSamsung.wgt',video:'Ydhv4KlRb4Y',channel:'Samsung España',topic:'Recorrido por la tienda Samsung Apps. El vídeo solo muestra la tienda. Para este WGT hace falta firmar el proyecto desde el ordenador.',
   docs:'https://developer.samsung.com/smarttv/develop/getting-started/using-sdk/tv-device.html',source:'Instalación en un televisor · Samsung',
   steps:[
    'Para probar sin instalar, abre el navegador de la TV y entra en gestiontv.bebyte.net/tv. Para instalar el WGT necesitas un ordenador en la misma red, Tizen Studio, la extensión de TV y Samsung Certificate Extension.',
@@ -499,12 +503,48 @@ function packageLink(p){
 function videoLink(p){
  return '<a class="helpLink" href="https://www.youtube.com/watch?v='+p.video+'" target="_blank" rel="noopener noreferrer" aria-label="Ver vídeo de '+p.channel+' sobre '+p.title+' en YouTube">Ver en YouTube ↗</a>'
 }
+const startNotes=[
+ 'Instala <b>Mundo Comida TV 2</b> una vez y mantén marcada la opción «Iniciar al encender la TV». Si la TV ya estaba vinculada a la aplicación anterior, usa «Sustituir» con el código nuevo. No hace falta desinstalar la anterior. Espera a que termine la primera descarga.',
+ 'Con el mando, pulsa Atrás → Inicio automático. En «Ver permiso» podrás permitir «Mostrar sobre otras aplicaciones» si tu modelo lo ofrece. El sistema puede impedir que se abra en segundo plano incluso con la opción activada.',
+ 'Prueba primero un reinicio completo y después el botón de encendido del mando. El segundo caso depende de que la aplicación estuviera abierta y de que el sistema la conserve en memoria. Si sales de ella o fuerzas su detención, vuelve a abrirla.'
+]
+function startupGuide(i){
+ const steps=i<2?startNotes:i===2?[
+  'Al volver del modo de espera, el reproductor reanuda la sesión si webOS conserva la aplicación abierta. Tras un reinicio completo, los modelos domésticos de La Juana no permiten que la aplicación se abra por sí sola.',
+  'Con Mundo Comida TV abierto, mantén pulsado un número libre del 1 al 8 y confirma el <a class="helpLink" target="_blank" rel="noopener noreferrer" href="https://www.lg.com/es/soporte/guias-y-soluciones/television/webos-3-5-funcion-quick-access/">acceso rápido de LG</a> si el televisor lo admite. Mantén pulsada esa tecla para volver a abrirlo.',
+  'Para un arranque sin mando, utiliza un reproductor HDMI con inicio automático y configura la TV para encenderse en la última entrada HDMI. Comprueba ambas cosas tras un corte de corriente.'
+ ]:[
+  'Si el televisor lo permite, en Todos los ajustes abre «General y privacidad» o «Características avanzadas» → «Opción de pantalla Inicio» → <a class="helpLink" href="https://www.samsung.com/es/support/tv-audio-video/como-activar-o-desactivar-el-smart-hub/" target="_blank" rel="noopener noreferrer">«Ejecución de la última aplicación»</a> y actívala.',
+  'Deja el reproductor abierto antes de apagar el televisor y prueba la vuelta del modo de espera. Depende de la aplicación y del modelo.',
+  'Las instalaciones de prueba desde Tizen Studio pueden desaparecer al desconectar el ordenador o apagar la TV. Para uso permanente, valida la distribución con Samsung o usa un reproductor externo en la entrada HDMI de inicio.'
+ ]
+ return '<h3>Al encender la TV</h3><ul>'+steps.map(s=>'<li>'+s+'</li>').join('')+'</ul>'
+}
+function playerLine(t){
+ const h=health[t.id],r=h?.runtime
+ if(!h)return ''
+ const online=Date.now()-h.last<35000
+ let state=!online?'Sin conexión':!r?'Vuelve a abrir la aplicación una vez':r.status==='retry'?'Se reintentará la actualización':h.reloading?'Recarga pendiente':r.build===serverBuild?'Al día':r.status==='downloading'?'Actualizando':'Actualización pendiente'
+ const native=r?.apk?' · APK '+esc(r.apk)+' · Inicio automático '+(r.automatic?'activado':'desactivado')+(r.boot?' · Abierta al arrancar':''):''
+ const info=(r?esc(r.platform)+' · Web '+esc(r.build)+native:'Versión web sin confirmar')
+ const reload=online&&r&&!h.reloading?btn('','Actualizar ahora','reloadWebBox(&#39;'+t.id+'&#39;)','refreshWeb'):''
+ return '<div class="webState row"><div class="grow"><b>'+state+'</b><small>'+info+'</small></div>'+reload+'</div>'
+}
+function reloadWebBox(id){
+ const t=tv(id)
+ box('Actualizar reproductor','<b>'+esc(label(t))+'</b><p>Se comprobará la versión web publicada y se volverá a abrir el reproductor. La secuencia empezará desde el principio. En el navegador puede ser necesario volver a activar la pantalla completa.</p><div class="notice">Se mantienen el vínculo y los archivos descargados. Esta acción no instala paquetes ni cambia permisos de la TV.</div><div class="actions">'+btn('','Cancelar','modal.close()')+btn('','Actualizar ahora','run(()=>askForReload(&#39;'+id+'&#39;))','primary')+'</div>')
+}
+async function askForReload(id){
+ await api('control',{id,action:'reloadWeb',page:health[id].runtime.page})
+ modal.close();stamp='';await refresh()
+ toast('Solicitud enviada. Esperando la respuesta de la TV.')
+}
 function installerPanel(){
- return '<section class="installers"><h2>Aplicaciones y guías de instalación</h2><p>Elige el sistema de la TV. También puedes abrir <b>gestiontv.bebyte.net/tv</b> en su navegador y vincularla con el código de 6 cifras.</p><div class="packages">'+installers.map((p,i)=>'<div class="package"><b>'+p.title+'</b><small>'+p.note+'</small><div class="actions">'+packageLink(p)+btn('','Guía y vídeo','guide('+i+')')+'</div></div>').join('')+'</div></section>'
+ return '<section class="installers"><h2>Aplicaciones y guías de instalación</h2><p>Elige el sistema de la TV. También puedes abrir <b>gestiontv.bebyte.net/tv</b> en su navegador y vincularla con el código de 6 cifras.</p><div class="packages">'+installers.map((p,i)=>'<div class="package"><b>'+p.title+'</b><small>'+p.note+'</small><div class="actions">'+packageLink(p)+btn('','Guía y vídeo','guide('+i+')')+'</div></div>').join('')+'</div><div class="releaseIntro"><b>Actualizaciones automáticas · Web '+esc(serverBuild)+'</b><p>Las TV conectadas aplican las nuevas versiones del reproductor web. Si ya tenías la aplicación abierta antes de activar esta función, ciérrala y vuelve a abrirla una vez. Los cambios de instalación y permisos pueden requerir otro paquete.</p></div></section>'
 }
 function guide(i){
  const p=installers[i]
- box('Cómo instalar · '+p.title,'<div class="guide stack"><div class="row">'+packageLink(p)+'<small>'+p.file+'</small></div><div class="notice">'+p.warning+'</div><div class="watch">'+videoLink(p)+' · '+p.channel+'<small>'+p.topic+'</small></div><ol>'+p.steps.map(s=>'<li>'+s+'</li>').join('')+'</ol><h3>Vincular con la oficina central</h3><p>Si se pide la dirección del panel, usa <b>https://gestiontv.bebyte.net</b>. En «Locales», añade la TV si aún no figura en el local, busca la fila correcta y pulsa «Vincular» o «Sustituir». Introduce el código que muestra el televisor. Caduca a los 10 minutos.</p><p>Comprueba el estado «En línea» y publica una emisión de prueba desde «Pantallas». Si el código caduca, usa el nuevo. Tras reiniciar el televisor, vuelve a abrir la aplicación si es necesario.</p><a class="helpLink" href="'+p.docs+'" target="_blank" rel="noopener noreferrer">'+p.source+' ↗</a>'+btn('','Volver a Locales','modal.close()','primary')+'</div>',true)
+ box('Cómo instalar · '+p.title,'<div class="guide stack"><div class="row">'+packageLink(p)+'<small>'+p.file+'</small></div><div class="notice">'+p.warning+'</div><div class="watch">'+videoLink(p)+' · '+p.channel+'<small>'+p.topic+'</small></div><ol>'+p.steps.map(s=>'<li>'+s+'</li>').join('')+'</ol>'+startupGuide(i)+'<h3>Vincular con la oficina central</h3><p>Si se pide la dirección del panel, usa <b>https://gestiontv.bebyte.net</b>. En «Locales», añade la TV si aún no figura en el local, busca la fila correcta y pulsa «Vincular» o «Sustituir». Introduce el código que muestra el televisor. Caduca a los 10 minutos.</p><p>Comprueba el estado «En línea» y publica una emisión de prueba desde «Pantallas». Si el código caduca, usa el nuevo. Tras reiniciar el televisor, vuelve a abrir la aplicación si es necesario.</p><a class="helpLink" href="'+p.docs+'" target="_blank" rel="noopener noreferrer">'+p.source+' ↗</a>'+btn('','Volver a Locales','modal.close()','primary')+'</div>',true)
  modal.scrollTop=0
 }
 function renderPlaces(){
@@ -516,7 +556,7 @@ function renderPlaces(){
    (screens.map(t=>{
     const arg='&#39;'+t.id+'&#39;',linked=!!health[t.id]
     const link=SERVER?btn('link',linked?'Sustituir':'Vincular',(linked?'replaceBox(':'pair(')+arg+')'):''
-    return '<div class="row tvrow"><div class="grow row">'+ic('tv')+'<div class="grow"><b>'+esc(t.name)+'</b><small>'+esc(t.model||'Modelo por confirmar')+' · '+(t.rotation?'Vertical':'Horizontal')+'</small></div>'+playerStatus(t)+'</div><div class="actions">'+btn('edit','Editar TV','settings('+arg+')')+link+btn('del','Eliminar TV','removeTVBox('+arg+')','danger ghost')+'</div></div>'
+    return '<div class="row tvrow"><div class="grow row">'+ic('tv')+'<div class="grow"><b>'+esc(t.name)+'</b><small>'+esc(t.model||'Modelo por confirmar')+' · '+(t.rotation?'Vertical':'Horizontal')+'</small></div>'+playerStatus(t)+'</div><div class="actions">'+btn('edit','Editar TV','settings('+arg+')')+link+btn('del','Eliminar TV','removeTVBox('+arg+')','danger ghost')+'</div>'+playerLine(t)+'</div>'
    }).join('')||'<p class="tvrow">Todavía no hay pantallas. Añade una TV para vincularla.</p>')+'</section>'
  }).join('')
  main.innerHTML=head('Locales','Gestiona los establecimientos y sus pantallas.',actions)+'<div class="stack">'+(SERVER?installerPanel():'')+(rows||'<div class="panel">Pulsa «Añadir local» para registrar tu primer establecimiento.</div>')+'</div>'
@@ -741,8 +781,8 @@ async function logout(){await api('logout',{});location.reload()}
 let stamp=''
 async function refresh(){
  if(modal.open)return
- if(SERVER){const data=await api('state');if(modal.open)return;health=data.health;db=data.db;rev=data.rev}
- const s=JSON.stringify([rev,db.tvs.map(t=>[active(t).id,playerStatus(t)]),db.events.map(e=>Date.now()<e.start?0:Date.now()<e.end?1:2)])
+ if(SERVER){const data=await api('state');if(modal.open)return;health=data.health;db=data.db;rev=data.rev;serverBuild=data.webBuild}
+ const s=JSON.stringify([rev,serverBuild,db.tvs.map(t=>[health[t.id]?.runtime,health[t.id]?.reloading]),db.tvs.map(t=>[active(t).id,playerStatus(t)]),db.events.map(e=>Date.now()<e.start?0:Date.now()<e.end?1:2)])
  if(s!==stamp){stamp=s;render()}
 }
 async function boot(){
