@@ -430,11 +430,17 @@ function preview(id){
 }
 let monitors={},remoteId=null,checking=false
 function recent(v){return v&&v.at&&Date.now()-v.at<16000}
+function programStatus(v){
+ if(!recent(v))return ''
+ const status=v.localState||''
+ if(v.expectedProgram&&v.program!==v.expectedProgram)return 'Emisión pendiente de confirmar'+(status?' · '+status:'')
+ return status||'Emisión recibida'
+}
 function refreshMirrors(){
  for(const t of db.tvs){
   const v=monitors[t.id],img=$('#feed'+t.id),tag=$('#tag'+t.id)
   const indicator=$('#local'+t.id)
-  if(indicator)indicator.textContent=recent(v)?(v.localState||''):''
+  if(indicator)indicator.textContent=programStatus(v)
   if(!img)continue
   const live=!!(recent(v)&&v.frame)
   if(live&&img.getAttribute('src')!==v.frame)img.src=v.frame
@@ -447,7 +453,7 @@ function refreshMirrors(){
  photo.hidden=!live
  if(live&&photo.getAttribute('src')!==v.frame)photo.src=v.frame
  $('#feedState').textContent=live?'Última captura del reproductor · '+new Date(v.at).toLocaleTimeString('es-ES'):recent(v)?'Reproductor conectado · sin imagen disponible':'Esperando conexión con la TV…'
- $('#localStatus').textContent=recent(v)&&v.localState?v.localState:'Sin información de descarga'
+ $('#localStatus').textContent=programStatus(v)||'Sin información de descarga'
  const c=v?.control
  if(!c)return
  $('#ack').textContent=!recent(v)?'Sin señal reciente':v.applied===c.version?'Ajustes recibidos por la TV':'Enviando ajustes…'
@@ -866,7 +872,11 @@ async function publishDraft(){
  if(!start||!end||end<=start||end<=Date.now())throw Error('Revisa el inicio y el fin.')
  if(db.events.some(e=>e.start<end&&e.end>start&&e.ids.some(id=>targets.includes(id))))throw Error('Ya hay una emisión programada en este intervalo para alguna de las pantallas.')
  await commit(d=>d.events.push({...p,id:'e'+uid(),ids:targets,start,end}),'Emisión programada')
- }else await commit(d=>d.tvs.forEach(t=>{if(targets.includes(t.id))Object.assign(t,copy(p))}),'Secuencia guardada en '+targets.length+' pantalla(s)')
+ }else {
+ const blocked=db.tvs.filter(t=>targets.includes(t.id)&&active(t)!==t)
+ if(blocked.length&&!confirm('Hay una emisión programada en curso en '+blocked.map(label).join(', ')+'. La secuencia habitual se guardará, pero se verá al terminar esa emisión. ¿Continuar?'))return
+ await commit(d=>d.tvs.forEach(t=>{if(targets.includes(t.id))Object.assign(t,copy(p))}),blocked.length?'Secuencia guardada · hay emisiones programadas en curso':'Secuencia enviada · esperando confirmación de las TV')
+ }
 }
 function pair(selected=''){
  if(!db.tvs.length){tab=3;render();return addTVBox()}

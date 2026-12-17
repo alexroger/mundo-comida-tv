@@ -43,7 +43,12 @@ async function prepareMedia(store,plan,signal,download,progress){
      const headers={'Content-Type':blob.type,'X-Mundo-Bytes':String(blob.size),
       'X-Mundo-Name':encodeURIComponent(Array.from(item.name||item.id,c=>c.length===1&&/[\uD800-\uDFFF]/.test(c)?'�':c).join('')),
       'X-Mundo-Sent-At':r.headers.get('X-Mundo-Sent-At')||String(Date.now())}
-     await store.put(key,new Response(blob,{headers}))
+     try{await store.put(key,new Response(blob,{headers}))}
+     catch(e){
+      // A verified, complete file is playable even if webOS refuses a cache write.
+      // Do not commit the manifest or erase the previous offline programme in this case.
+      urls.persisted=false
+     }
     }finally{clearTimeout(timer)}
    }
    if(!blob)throw Error('Falta el archivo local o está dañado')
@@ -70,11 +75,11 @@ async function stagePlan(store,plan,controller,progress){
   await store.delete(manifestPath);await prune(store,[]);previous=null
  }
  const {signal}=controller
- await prune(store,[...(previous?.media||[]),...plan.media])
+ await prune(store,[...(previous?.media||[]),...plan.media]).catch(()=>{})
  const urls=await prepareMedia(store,plan,signal,controller,progress)
  try{
   assertActive(signal)
-  await store.put(manifestPath,new Response(JSON.stringify(plan),{headers:{'Content-Type':'application/json'}}))
+  if(urls.persisted!==false)try{await store.put(manifestPath,new Response(JSON.stringify(plan),{headers:{'Content-Type':'application/json'}}))}catch{urls.persisted=false}
  }catch(e){disposeUrls(urls);throw e}
  return urls
 }

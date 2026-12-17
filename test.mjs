@@ -647,3 +647,45 @@ test('Recupera una copia corrupta del mismo tamaño y rechaza una descarga alter
  }
  assert.equal(n,2)
 })
+
+test('El panel diferencia la emisión deseada de la realmente aplicada, sin perder vinculación',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'mc-ack-')),password=randomBytes(18).toString('hex')
+ const handle=application({dir,password})
+ const request=(path,body,cookie='')=>handle(new Request('https://gestiontv.bebyte.net'+path,{method:body?'POST':'GET',headers:{cookie,'x-mundo':'1'},body:body?JSON.stringify(body):undefined}))
+ const cookie=r=>r.headers.get('set-cookie').split(';')[0]
+ try{
+  const admin=cookie(await request('/api/login',{user:'oficina.central',password}))
+  const login=await request('/api/poll',{}),tv=cookie(login)
+  await request('/api/pair',{pin:(await login.json()).pin,id:'s0'},admin)
+  const poll=async body=>(await request('/api/poll',body,tv)).json()
+  const original=await poll({})
+  const before=await (await request('/api/state',null,admin)).json()
+  before.db.tvs[0].zones[0].items=[{id:'m4',seconds:7}]
+  assert.equal((await request('/api/state',{rev:before.rev,db:before.db},admin)).status,200)
+  const next=await poll({program:original.planId})
+  assert.notEqual(next.planId,original.planId)
+  const monitor=()=>request('/api/monitor',null,admin).then(r=>r.json()).then(j=>j.screens.s0)
+  assert.equal((await monitor()).program,original.planId)
+  assert.equal((await monitor()).expectedProgram,next.planId)
+  await poll({program:next.planId})
+  assert.equal((await monitor()).program,(await monitor()).expectedProgram)
+  assert.equal((await poll({})).binding,original.binding)
+ }finally{handle.close();rmSync(dir,{recursive:true,force:true})}
+})
+
+test('Un archivo verificado se reproduce en memoria si no se puede persistir, sin sustituir el manifiesto offline',async()=>{
+ const old={binding:'x',media:[]}
+ const next={binding:'x',media:[{id:'m1',type:'image',url:'/poster1.svg'}]}
+ const files=new Map([['/tv/local-plan',Response.json(old)]])
+ const store={match:async k=>files.get(k)?.clone(),keys:async()=>[],put:async(k,v)=>{
+  if(k!=='/tv/local-plan')throw Error('cache write failed')
+  files.set(k,v.clone())
+ }}
+ const env={location:{origin:'https://gestiontv.bebyte.net'},URL,Response,AbortController,setTimeout,clearTimeout,fetch:()=>new Response('image',{headers:{'Content-Type':'image/svg+xml'}})}
+ const stage=vm.runInNewContext(readFileSync('public/local-media.js','utf8')+';stagePlan',env)
+ const urls=await stage(store,next,new AbortController())
+ assert.equal(urls.persisted,false)
+ assert.match(urls.get('m1'),/^blob:/)
+ assert.deepEqual(await files.get('/tv/local-plan').json(),old)
+ URL.revokeObjectURL(urls.get('m1'))
+})

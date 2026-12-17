@@ -1,6 +1,7 @@
 <!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mundo Comida TV</title><style>/*STYLE*/
-body{background:#102e31;color:white;overflow:hidden}#screen,#msg{position:absolute;inset:0}#msg{display:grid;place-content:center;text-align:center;gap:2vh;font-size:3.5vh}#msg img{width:24vh;margin:0 auto 3vh}#pin{font-size:12vh;letter-spacing:1vh;color:#efd59e}#msg small{font-size:2.6vh;color:white}#msg .buildInfo{font-size:2.1vh;color:#c1d9d7;font-variant-numeric:tabular-nums}</style>
+body{background:#102e31;color:white;overflow:hidden}#screen,#msg{position:absolute;inset:0}#msg{display:grid;place-content:center;text-align:center;gap:2vh;font-size:3.5vh}#msg img{width:24vh;margin:0 auto 3vh}#pin{font-size:12vh;letter-spacing:1vh;color:#efd59e}#msg[hidden],#tvMenu[hidden]{display:none}#tvMenu{position:fixed;inset:0;z-index:10000;background:#102e31e8;display:grid;place-items:center}#tvMenu section{width:min(70vw,850px);padding:4vh;background:#153b3e;border:1px solid #6be4c2;border-radius:20px;display:grid;gap:2vh;text-align:center;font:3vh sans-serif}#tvMenu button{font:inherit;padding:2vh;border-radius:8px;border:2px solid #e5c785;background:#102e31;color:white}#tvMenu button:focus{outline:5px solid #6be4c2;background:#e5c785;color:#102e31}#tvMenu p{margin:0;font-size:2.4vh}#msg small{font-size:2.6vh;color:white}#msg .buildInfo{font-size:2.1vh;color:#c1d9d7;font-variant-numeric:tabular-nums}</style>
 <div id="screen"></div><div id="msg"><img src="/mundo-comida.png" alt="Mundo Comida"><div id="instruction">Conectando…</div><b id="pin"></b><small id="hint">Pulsa OK para activar la pantalla completa</small><small class="buildInfo" id="buildInfo">Reproductor web · __MCTV_BUILD__</small></div>
+<div id="tvMenu" hidden><section aria-label="Controles de la TV"><strong>Mundo Comida TV</strong><button id="tvContinue">Continuar emisión</button><button id="tvExit">Salir de la aplicación</button><p id="tvExitHint">Podrás volver a abrir Mundo Comida TV desde el menú de la televisión.</p></section></div>
 <script>/*PLAYER*/
 const el=id=>document.getElementById(id),root=el('screen')
 let stop=()=>{},last='',error='',wait=3000,watch=false,control=null
@@ -32,7 +33,7 @@ function snapshot(){
 const installedAPK=(navigator.userAgent||'').match(/MundoTV\/([0-9.]{1,10}) (?:FireTV|AndroidTV) Auto\/(on|off)/)
 if(installedAPK)el('buildInfo').textContent+=' · APK '+installedAPK[1]+' · Inicio automático '+(installedAPK[2]==='on'?'activado':'desactivado')
 if('serviceWorker' in navigator)navigator.serviceWorker.register('/tv-worker.js',{scope:'/tv'}).catch(()=>{})
-let sources=new Map(),mode='',planKey='',loading=null,desired='',queue=Promise.resolve(),retry=0,localState='',savedControl=''
+let sources=new Map(),mode='',planKey='',loading=null,desired='',queue=Promise.resolve(),retry=0,localState='',savedControl='',appliedProgram=''
 const setStatus=text=>{localState=text;if(!last)el('instruction').textContent=text}
 function present(p,key,urls,source){
  stop();stop=()=>{};disposeUrls(sources);sources=urls;error=''
@@ -46,7 +47,7 @@ function present(p,key,urls,source){
   stop=playback(root,p,id=>{const m=p.media.find(m=>m.id===id);return {...m,src:urls.get(id)||m.url}},name=>error='Error: '+name)
  }
  if(control)stop.set?.(control)
- mode=source;last=key;planKey=JSON.stringify(p)
+ mode=source;last=key;planKey=JSON.stringify(p);appliedProgram=p.planId||''
 }
 async function recover(job,binding){
  const stale=()=>last||(job?job!==loading:!!desired)
@@ -62,7 +63,7 @@ async function recover(job,binding){
  }catch{}
 }
 function schedulePlan(p,key){
- if(desired===key&&(loading||Date.now()<retry||last===key&&mode!=='network'))return
+ if(desired===key&&(loading||Date.now()<retry||last===key&&['local','empty'].includes(mode)))return
  desired=key
  loading?.abort()
  retry=0
@@ -91,13 +92,19 @@ function schedulePlan(p,key){
    const store=await caches.open(localStore)
    const urls=await stagePlan(store,p,job,progress)
    if(cancelled()){disposeUrls(urls);return}
-   inspected='';present(p,key,urls,'local');setStatus('Guardado en la TV')
-   await prune(store,p.media).catch(()=>{})
+   inspected=''
+   if(urls.persisted===false){
+    present(p,key,urls,'memory');setStatus('Emisión nueva · memoria temporal, almacenamiento pendiente')
+    retry=Date.now()+300000
+   }else{
+    present(p,key,urls,'local');setStatus('Guardado en la TV')
+    await prune(store,p.media).catch(()=>{})
+   }
   }catch(e){
    if(cancelled())return
    const noStorage=!window.caches||['QuotaExceededError','NotAllowedError','SecurityError','InvalidStateError'].includes(e.name)
    if((noStorage||mode!=='local')&&last!==key)present(p,key,new Map(),'network')
-   setStatus(mode==='local'?'Descarga interrumpida · sigue la lista anterior':noStorage?'En línea · almacenamiento no disponible':'En línea · pendiente de descarga')
+   setStatus((mode==='local'?'Descarga interrumpida · sigue la lista anterior':noStorage?'En línea · almacenamiento no disponible':'En línea · pendiente de descarga')+' · '+String(e.message||e.name||'').slice(0,40))
    retry=Date.now()+(noStorage?300000:30000)
   }
  }).finally(()=>{if(!cancelled())loading=null})
@@ -140,7 +147,7 @@ async function sync(){
  syncBusy=true
  const ac=new AbortController(),timeout=setTimeout(()=>ac.abort(),last?18000:5000)
  try{
-  const r=await fetch('/api/poll',{method:'POST',headers:{'X-Mundo':'1'},body:JSON.stringify({storageV:1,verifyV:globalThis.crypto?.subtle&&typeof Blob.prototype.arrayBuffer==='function'?1:0,runtime:runtimeReport(),error,frame:snapshot(),applied:control?.version||0,audioBlocked:stop.blocked?.()||false,localState:[localState,stop.quality?.()].filter(Boolean).join(' · ').slice(0,100)}),signal:ac.signal,cache:'no-store'})
+  const r=await fetch('/api/poll',{method:'POST',headers:{'X-Mundo':'1'},body:JSON.stringify({storageV:1,verifyV:globalThis.crypto?.subtle&&typeof Blob.prototype.arrayBuffer==='function'?1:0,runtime:runtimeReport(),program:appliedProgram,error,frame:snapshot(),applied:control?.version||0,audioBlocked:stop.blocked?.()||false,localState:[localState,stop.quality?.()].filter(Boolean).join(' · ').slice(0,100)}),signal:ac.signal,cache:'no-store'})
   if(!r.ok)throw Error()
   const {control:next,watch:requested,storage,release,...p}=await r.json()
   if(p.expired){loading?.abort();try{await caches.delete(localStore)}catch{};location.reload();return}
@@ -165,5 +172,32 @@ async function sync(){
  }
 }
 function full(){if(control)stop.set?.(control);if(!document.fullscreenElement&&document.documentElement.requestFullscreen)document.documentElement.requestFullscreen().catch(()=>{})}
-document.onclick=full;document.onkeydown=e=>{if(e.key==='Enter'||e.keyCode===13)full()};sync()
+const lgTv=/web[o0]s|netcast/i.test(navigator.userAgent||'')||!!window.PalmSystem||!!window.webOS
+function tvMenu(show){
+ const menu=el('tvMenu');menu.hidden=!show
+ if(show)el('tvContinue').focus?.()
+}
+function exitTv(){
+ el('tvExitHint').textContent='Confirma la salida. Si no aparece el aviso, pulsa HOME en el mando.'
+ try{
+  if(typeof window.webOS?.platformBack==='function')window.webOS.platformBack()
+  else if(typeof window.close==='function')window.close()
+ }catch{}
+}
+el('tvContinue').onclick=e=>{e.stopPropagation();tvMenu(false)}
+el('tvExit').onclick=exitTv
+document.onclick=e=>{if(lgTv){if(el('tvMenu').hidden)tvMenu(true)}else full()}
+document.onkeydown=e=>{
+ const code=e.keyCode
+ if(!lgTv){if(e.key==='Enter'||code===13)full();return}
+ const open=!el('tvMenu').hidden
+ if(open&&(code===38||code===40||code===37||code===39)){
+  e.preventDefault();(document.activeElement===el('tvContinue')?el('tvExit'):el('tvContinue')).focus?.()
+ }else if(open&&(code===461||e.key==='Escape')){
+  e.preventDefault();tvMenu(false)
+ }else if(!open&&(e.key==='Enter'||code===13)){
+  e.preventDefault();tvMenu(true)
+ }
+}
+sync()
 </script></html>

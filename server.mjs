@@ -51,6 +51,13 @@ async function videoProof(file){
   }
  }finally{await f.close()}
 }
+function currentProgram(db,t,now){
+ const active=[...db.events].reverse().find(e=>e.ids.includes(t.id)&&e.start<=now&&now<e.end)||t
+ const used=new Set(active.zones.flatMap(z=>z.items.map(m=>m.id)))
+ const media=db.media.filter(m=>used.has(m.id))
+ const plan={widgets:t.widgets,layout:active.layout,axis:active.axis,zones:active.zones,rotation:t.rotation,media}
+ return {...plan,planId:digest(JSON.stringify(plan)).slice(0,24)}
+}
 function validate(d,dir){
  need(Array.isArray(d?.tvs)&&Array.isArray(d.places)&&d.places.every(n=>text(n,60)&&n.trim())&&Array.isArray(d.media)&&Array.isArray(d.events))
  const ids=new Set()
@@ -189,14 +196,12 @@ export function application({dir,password,secure=false}){
    const storage=b.storageV===1?{inspect:inspections.has(id),cleanup:sqlite.hasPending(id)?executable(viewFor(id)):null}:undefined
    const watch=viewingUntil>now
    const frame=watch&&text(b.frame,170000)&&/^data:image\/jpeg;base64,[a-zA-Z0-9+/=]+$/.test(b.frame)?b.frame:null
-   mirrors.set(id,{frame,at:now,localState:text(b.localState,100)?b.localState:"",applied:Number(b.applied)||0,audioBlocked:b.audioBlocked===true})
+   mirrors.set(id,{frame,at:now,program:/^[a-f0-9]{24}$/.test(b.program||'')?b.program:null,localState:text(b.localState,100)?b.localState:"",applied:Number(b.applied)||0,audioBlocked:b.audioBlocked===true})
    const t=db.tvs.find(t=>t.id===id)
-   const active=[...db.events].reverse().find(e=>e.ids.includes(id)&&e.start<=now&&now<e.end)||t
-   const used=new Set(active.zones.flatMap(z=>z.items.map(m=>m.id)))
-   const media=db.media.filter(m=>used.has(m.id))
+   const plan=currentProgram(db,t,now),media=plan.media.slice()
    if(b.verifyV===1)for(let i=0;i<media.length;i++)media[i]=await verifiedItem(media[i])
    if(state.devices[id]!==device)return json({expired:true})
-   return json({watch,storage,release,binding:binding(),widgets:t.widgets,control:sqlite.controls[id]||defaults(),layout:active.layout,axis:active.axis,zones:active.zones,rotation:t.rotation,media})
+   return json({watch,storage,release,binding:binding(),control:sqlite.controls[id]||defaults(),...plan,media})
   }
   if(p.startsWith('/media/')){
    const name=p.slice(7)
@@ -270,7 +275,7 @@ export function application({dir,password,secure=false}){
    const screens={}
    for(const id of Object.keys(state.devices)){
     const info=mirrors.get(id)
-    screens[id]={control:sqlite.controls[id]||defaults(),...(info&&now-info.at<16000?info:{}),last:health[id]?.last||0}
+    screens[id]={control:sqlite.controls[id]||defaults(),...(info&&now-info.at<16000?info:{}),expectedProgram:currentProgram(db,db.tvs.find(t=>t.id===id),now).planId,last:health[id]?.last||0}
    }
    return json({screens})
   }
