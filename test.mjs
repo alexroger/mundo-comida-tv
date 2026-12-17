@@ -178,11 +178,11 @@ test('Descarga local, actualización parcial, vuelta sin red y limpieza al desvi
  const image={id:'a',type:'image',url:'poster1.svg'},video={id:'v',type:'video',url:'/media/uvideo001'}
  const plan={control:{restart:0,version:1},media:[image,video],layout:'11',axis:'x',zones:[image,video].map(m=>({loop:true,items:[{id:m.id,seconds:4}]}))}
  let offline=false,answer=plan
- const fetch=async path=>{
+ const fetch=async(path,options={})=>{
   if(offline)throw Error('offline')
   if(path==='/api/poll')return Response.json(answer)
-  downloads.push(path)
-  if(path.endsWith('/broken'))throw Error('fallo de red')
+  if(options.method!=='HEAD')downloads.push(path)
+  if(path.endsWith('/broken')||(path.endsWith('/stream-only')&&options.method!=='HEAD'))throw Error('fallo de red')
   return new Response('123456',{headers:{'Content-Type':path.endsWith('.svg')?'image/svg+xml':'video/mp4'}})
  }
  try{
@@ -217,6 +217,13 @@ test('Descarga local, actualización parcial, vuelta sin red y limpieza al desvi
   assert.equal((await restart.run()).mode,'local')
   assert.equal(downloads.length,4)
   assert.ok(!files.has(site+video.url))
+  answer={...plan,media:[image,{...video,url:'/stream-only'}]}
+  const online=await restart.run()
+  assert.equal(online.mode,'network')
+  assert.match(online.localState,/Nueva emisión en línea/)
+  assert.match(online.last,/stream-only/)
+  assert.equal(loaded.at(-1)[1],'/stream-only')
+  assert.match((await files.get('/tv/local-plan').json()).media[1].url,/uvideo002/)
   answer={pin:'000001'}
   assert.equal((await restart.run()).mode,'empty');assert.equal(files.size,0)
  }finally{handle.close();rmSync(base,{recursive:true,force:true})}
@@ -617,8 +624,9 @@ test('Un solo vídeo usa bucle nativo. El siguiente espera un fotograma sin sola
    return el
   }}
   const play=vm.runInNewContext(page.split('// PLAYER START')[1].split('// PLAYER END')[0]+';playback',{document,clearTimeout(){},setTimeout(f,ms){timers.push({f,ms});return timers.length}})
-  const stop=play({replaceChildren(){}},{axis:'x',layout:'1',zones:[{loop:true,items:(single?['a']:['a','b']).map(id=>({id}))}]},id=>({type:'video',src:id}))
-  const v=videos[0];assert.equal(v.loop,single);v.onplaying();assert.ok(!v.visible);v.frame();assert.ok(v.visible)
+  const visible=[]
+  const stop=play({replaceChildren(){}},{axis:'x',layout:'1',zones:[{loop:true,items:(single?['a']:['a','b']).map(id=>({id}))}]},id=>({type:'video',src:id}),()=>{},i=>visible.push(i))
+  const v=videos[0];assert.equal(v.loop,single);v.onplaying();assert.ok(!v.visible);assert.equal(visible.length,0);v.frame();assert.ok(v.visible);assert.deepEqual(visible,[0])
   assert.equal(stop.quality(),'1920×1080')
   v.ended=true;v.onended()
   if(single){assert.equal(videos.length,1);assert.equal(v.currentTime,0);assert.ok(!v.released)}
@@ -688,4 +696,26 @@ test('Un archivo verificado se reproduce en memoria si no se puede persistir, si
  assert.match(urls.get('m1'),/^blob:/)
  assert.deepEqual(await files.get('/tv/local-plan').json(),old)
  URL.revokeObjectURL(urls.get('m1'))
+})
+
+test('Un MP4 cuya descarga completa falla se obtiene mediante rangos pequeños, conserva su integridad y se reproduce localmente',async()=>{
+ const original=randomBytes(2097152+137),hash=v=>createHash('sha256').update(v).digest()
+ const proof=hash(Buffer.concat([hash(original.subarray(0,2097152)),hash(original.subarray(2097152))])).toString('hex')
+ const item={id:'uvideo123',type:'video',name:'Web v4.mp4',url:'/media/uvideo123',proof}
+ const files=new Map(),ranges=[]
+ const store={match:async k=>files.get(k)?.clone(),put:async(k,v)=>files.set(k,v.clone())}
+ const env={location:{origin:'https://gestiontv.bebyte.net'},URL,Response,Blob,crypto:webcrypto,setTimeout,clearTimeout,fetch:async(url,options)=>{
+  if(!options.headers?.Range)throw TypeError('Failed to fetch')
+  const [,a,b]=/^bytes=(\d+)-(\d+)$/.exec(options.headers.Range)
+  const start=+a,end=Math.min(+b,original.length-1)
+  ranges.push([start,end])
+  return new Response(original.subarray(start,end+1),{status:206,headers:{'Content-Type':'video/mp4','Content-Range':`bytes ${start}-${end}/${original.length}`}})
+ }}
+ const prepare=vm.runInNewContext(readFileSync('public/local-media.js','utf8')+';prepareMedia',env)
+ const controller=new AbortController()
+ const urls=await prepare(store,{media:[item]},controller.signal,controller)
+ assert.deepEqual(ranges,[[0,2097151],[2097152,original.length-1]])
+ assert.deepEqual(Buffer.from(await files.get('https://gestiontv.bebyte.net/media/uvideo123').arrayBuffer()),original)
+ assert.match(urls.get(item.id),/^blob:/)
+ URL.revokeObjectURL(urls.get(item.id))
 })

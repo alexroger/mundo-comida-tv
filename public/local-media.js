@@ -14,6 +14,65 @@ async function validVideo(blob,item,signal){
  const sum=new Uint8Array(await crypto.subtle.digest('SHA-256',parts))
  return Array.from(sum,x=>x.toString(16).padStart(2,'0')).join('')===item.proof
 }
+// The LG HTTP stack can reject a single long fetch. Keep video transfers
+// bounded and resumable within the same attempt, validating every response.
+async function binaryRequest(url,signal,range){
+ const headers=range?{Range:range}:{}
+ try{return await fetch(url,{signal,headers,cache:'no-store',credentials:'same-origin'})}
+ catch(e){
+  assertActive(signal)
+  if(typeof XMLHttpRequest!=='function')throw e
+  return await new Promise((resolve,reject)=>{
+   const xhr=new XMLHttpRequest()
+   const abort=()=>xhr.abort()
+   const finish=()=>signal.removeEventListener('abort',abort)
+   xhr.open('GET',url,true);xhr.responseType='blob';xhr.timeout=45000
+   if(range)xhr.setRequestHeader('Range',range)
+   xhr.onload=()=>{
+    finish()
+    try{
+     const h={}
+     for(const name of ['Content-Type','Content-Range','Content-Length','Content-Encoding','X-Mundo-Sent-At']){
+      const value=xhr.getResponseHeader(name);if(value)h[name]=value
+     }
+     resolve(new Response(xhr.response,{status:xhr.status,headers:h}))
+    }catch(error){reject(error)}
+   }
+   xhr.onerror=xhr.ontimeout=xhr.onabort=()=>{finish();reject(Error('Transferencia HTTP interrumpida'))}
+   signal.addEventListener('abort',abort,{once:true});xhr.send()
+  })
+ }
+}
+async function downloadFile(key,item,signal){
+ if(item.type!=='video'){
+  const r=await binaryRequest(key,signal)
+  if(r.status!==200||!r.headers.get('Content-Type')?.startsWith(item.type+'/'))throw Error('Archivo no disponible (HTTP '+r.status+')')
+  const blob=await r.blob(),size=Number(r.headers.get('Content-Length'))
+  if(!blob.size||(size&&!r.headers.has('Content-Encoding')&&size!==blob.size))throw Error('Archivo incompleto')
+  return {blob,headers:r.headers}
+ }
+ const chunk=2*1024*1024,max=200*1024*1024,parts=[]
+ let total=0,start=0,headers
+ do{
+  assertActive(signal)
+  const r=await binaryRequest(key,signal,'bytes='+start+'-'+(start+chunk-1))
+  if(![200,206].includes(r.status)||!r.headers.get('Content-Type')?.startsWith('video/'))throw Error('Vídeo no disponible (HTTP '+r.status+')')
+  const blob=await r.blob()
+  if(r.status===200){
+   // A proxy may ignore Range. Accept a complete 200 only at offset zero.
+   const expected=Number(r.headers.get('Content-Length'))
+   if(start||!blob.size||blob.size>max||(expected&&!r.headers.has('Content-Encoding')&&expected!==blob.size))throw Error('Respuesta de vídeo incompleta')
+   return {blob,headers:r.headers}
+  }
+  const span=/^bytes (\d+)-(\d+)\/(\d+)$/.exec(r.headers.get('Content-Range')||'')
+  if(!span)throw Error('Rango de vídeo inválido')
+  const first=+span[1],end=+span[2],size=+span[3]
+  if(first!==start||end<first||end>=size||end!==Math.min(start+chunk-1,size-1)||size>max||size<=0||blob.size!==end-first+1||(total&&size!==total))throw Error('Fragmento de vídeo incompleto')
+  total=size;if(!headers)headers=r.headers
+  parts.push(blob);start=end+1
+ }while(start<total)
+ return {blob:new Blob(parts,{type:headers.get('Content-Type')}),headers}
+}
 async function prepareMedia(store,plan,signal,download,progress){
  const urls=new Map()
  try{
@@ -32,17 +91,13 @@ async function prepareMedia(store,plan,signal,download,progress){
    if(!blob&&download){
     const timer=setTimeout(()=>download.abort(),300000)
     try{
-     r=await fetch(key,{signal,cache:'no-store'})
-     if(r.status!==200||!r.headers.get('Content-Type')?.startsWith(item.type+'/'))throw Error('Archivo no disponible')
-     // Read the complete response before committing it, even on a connection that ends early.
-     blob=await r.blob()
-     const expected=Number(r.headers.get('Content-Length'))
-     if(!blob.size||(expected&&!r.headers.has('Content-Encoding')&&expected!==blob.size))throw Error('Archivo incompleto')
+     const received=await downloadFile(key,item,signal)
+     blob=received.blob
      if(!await validVideo(blob,item,signal))throw Error('Vídeo dañado')
      assertActive(signal)
      const headers={'Content-Type':blob.type,'X-Mundo-Bytes':String(blob.size),
       'X-Mundo-Name':encodeURIComponent(Array.from(item.name||item.id,c=>c.length===1&&/[\uD800-\uDFFF]/.test(c)?'�':c).join('')),
-      'X-Mundo-Sent-At':r.headers.get('X-Mundo-Sent-At')||String(Date.now())}
+      'X-Mundo-Sent-At':received.headers.get('X-Mundo-Sent-At')||String(Date.now())}
      try{await store.put(key,new Response(blob,{headers}))}
      catch(e){
       // A verified, complete file is playable even if webOS refuses a cache write.

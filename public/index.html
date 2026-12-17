@@ -298,7 +298,7 @@ function overlay(root,options,example=false){
 }
 
 
-function playback(root,p,lookup,fail=()=>{}){
+function playback(root,p,lookup,fail=()=>{},visible=()=>{}){
  let alive=true,delays=new Set(),control={muted:true,volume:35,paused:false},blocked=false
  const lanes=[],activeVideos=new Set()
  function release(node){
@@ -321,7 +321,7 @@ function playback(root,p,lookup,fail=()=>{}){
  const split=document.createElement('div')
  split.className='split';split.style[ p.axis==='y'?'gridTemplateRows':'gridTemplateColumns' ]=p.layout.split('').map(k=>k+'fr').join(' ')
  root.replaceChildren(split)
- p.zones.slice(0,p.layout.length).forEach(z=>{
+ p.zones.slice(0,p.layout.length).forEach((z,zoneIndex)=>{
   const zone=document.createElement('div');zone.className='zone liveItem';split.append(zone)
   let current=null,count=0,clock,remaining=0,since=0,step
   function schedule(){if(!step||control.paused)return;since=Date.now();clock=later(()=>{clock=null;const f=step;step=null;f()},remaining)}
@@ -373,7 +373,7 @@ function playback(root,p,lookup,fail=()=>{}){
     if(!alive||ready||done)return
     ready=true;count=0;clearTimeout(timeout);delays.delete(timeout)
     const old=current;current=node
-    node.getBoundingClientRect();node.classList.add('visible')
+    node.getBoundingClientRect();node.classList.add('visible');visible(zoneIndex)
     if(old)later(()=>release(old),650)
     if(video){audio(node);later(monitor,2500)}
     if(!video&&z.items.length>1){remaining=item.seconds*1000;step=next;schedule()}

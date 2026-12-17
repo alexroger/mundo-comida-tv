@@ -40,14 +40,18 @@ function present(p,key,urls,source){
  root.replaceChildren()
  root.style.cssText=p.rotation?'width:100vh;height:100vw;inset:auto;top:50%;left:50%;transform:translate(-50%,-50%) rotate('+p.rotation+'deg)':''
  el('msg').hidden=false;el('pin').textContent=p.pin||''
- if(p.pin)el('instruction').textContent='Oficina central · Vincular TV'
- else if(!p.media.length)el('instruction').textContent='Pantalla vinculada · Esperando contenido'
+ if(p.pin){el('instruction').textContent='Oficina central · Vincular TV';appliedProgram=''}
+ else if(!p.media.length){el('instruction').textContent='Pantalla vinculada · Esperando contenido';appliedProgram=p.planId||''}
  else{
   el('msg').hidden=true
-  stop=playback(root,p,id=>{const m=p.media.find(m=>m.id===id);return {...m,src:urls.get(id)||m.url}},name=>error='Error: '+name)
+  const shown=new Set(),required=p.zones.slice(0,p.layout.length).filter(z=>z.items.length).length
+  stop=playback(root,p,id=>{const m=p.media.find(m=>m.id===id);return {...m,src:urls.get(id)||m.url}},name=>error='Error: '+name,index=>{
+   shown.add(index)
+   if(shown.size>=required)appliedProgram=p.planId||''
+  })
  }
  if(control)stop.set?.(control)
- mode=source;last=key;planKey=JSON.stringify(p);appliedProgram=p.planId||''
+ mode=source;last=key;planKey=JSON.stringify(p)
 }
 async function recover(job,binding){
  const stale=()=>last||(job?job!==loading:!!desired)
@@ -61,6 +65,22 @@ async function recover(job,binding){
   present(p,JSON.stringify([p,control?.restart]),urls,'local')
   setStatus('Guardado en la TV')
  }catch{}
+}
+// If disk transfer fails but media is available directly, do not leave a
+// connected restaurant on yesterday's programme. Keep the offline manifest.
+async function canStreamPlan(p,signal){
+ const probe=new AbortController(),timer=setTimeout(()=>probe.abort(),8000)
+ const cancel=()=>probe.abort()
+ try{
+  if(signal.aborted)return false
+  signal.addEventListener('abort',cancel,{once:true})
+  const checks=await Promise.all(p.media.map(async m=>{
+   const r=await fetch(mediaKey(m),{method:'HEAD',signal:probe.signal,cache:'no-store',credentials:'same-origin'})
+   return r.ok&&r.headers.get('Content-Type')?.startsWith(m.type+'/')
+  }))
+  return !signal.aborted&&checks.every(Boolean)
+ }catch{return false}
+ finally{clearTimeout(timer);signal.removeEventListener('abort',cancel)}
 }
 function schedulePlan(p,key){
  if(desired===key&&(loading||Date.now()<retry||last===key&&['local','empty'].includes(mode)))return
@@ -103,8 +123,10 @@ function schedulePlan(p,key){
   }catch(e){
    if(cancelled())return
    const noStorage=!window.caches||['QuotaExceededError','NotAllowedError','SecurityError','InvalidStateError'].includes(e.name)
-   if((noStorage||mode!=='local')&&last!==key)present(p,key,new Map(),'network')
-   setStatus((mode==='local'?'Descarga interrumpida · sigue la lista anterior':noStorage?'En línea · almacenamiento no disponible':'En línea · pendiente de descarga')+' · '+String(e.message||e.name||'').slice(0,40))
+   const reachable=mode==='local'&&!noStorage?await canStreamPlan(p,new AbortController().signal):false
+   if(cancelled())return
+   if((reachable||noStorage||mode!=='local')&&last!==key)present(p,key,new Map(),'network')
+   setStatus((mode==='local'?'Descarga interrumpida · sigue la lista anterior':noStorage?'En línea · almacenamiento no disponible':'Nueva emisión en línea · descarga local pendiente')+' · '+String(e.message||e.name||'').slice(0,40))
    retry=Date.now()+(noStorage?300000:30000)
   }
  }).finally(()=>{if(!cancelled())loading=null})
