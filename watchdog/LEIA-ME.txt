@@ -1,0 +1,57 @@
+VIGIA DAS TVs LG DO LA JUANA
+============================
+
+O QUE É
+-------
+Um programinha pequeno que fica de olho nas duas TVs da sala (192.168.1.62
+e 192.168.1.85). Se alguma desligar e ligar de novo (controle ou tomada) e
+o app "Mundo Comida TV" não abrir sozinho, ele abre para você, em poucos
+segundos. Roda sempre, mesmo que ninguém esteja logado neste computador.
+
+NÃO mexe em nada do seu sistema de gestão de pedidos. Só conversa com as
+duas TVs pela rede.
+
+COMO INSTALAR (uma vez só, ~1 minuto)
+--------------------------------------
+1. Copie esta pasta inteira (POS-Watchdog) para este computador, por
+   exemplo para C:\POS-Watchdog.
+2. Dentro da pasta, clique com o botão direito em "instalar.cmd" e
+   escolha "Executar como administrador".
+3. Pronto. Vai aparecer "Instalado!" na tela. Pode fechar a janela.
+
+Isso registra uma tarefa do Windows chamada "VigiaTVLaJuana" que:
+  - roda sozinha sempre que o computador liga, mesmo sem ninguém logado;
+  - fica em segundo plano para sempre, sem janela nenhuma aparecendo;
+  - não tem o limite de 3 dias que o Windows normalmente impõe;
+  - se travar por qualquer motivo, o próprio Windows reinicia ela sozinha.
+Nenhuma senha sua é usada ou armazenada para isso.
+
+COMO CONFERIR SE ESTÁ FUNCIONANDO
+-----------------------------------
+Abra o arquivo "watchdog-ssap.log" nesta mesma pasta (bloco de notas). Ele
+vai mostrando, a cada 15 segundos, o que está verificando nas duas TVs.
+
+ATUALIZAÇÕES AUTOMÁTICAS
+-------------------------
+Ao ligar e a cada 6 horas, o vigia procura uma versão nova no GitHub
+(arquivo vigia-latest.json do projeto mundo-comida-tv) e se atualiza
+sozinho. Ele só aceita versões assinadas com a chave que fica no PC do
+dono; qualquer arquivo alterado por outra pessoa é ignorado. Não precisa
+fazer nada aqui no terminal.
+
+COMO DESINSTALAR, SE PRECISAR
+-------------------------------
+Abra o PowerShell como Administrador e rode:
+    Unregister-ScheduledTask -TaskName "VigiaTVLaJuana" -Confirm:$false
+
+IMPORTANTE
+----------
+- Este computador precisa ficar ligado para o vigia funcionar. Se ele
+  também for desligado, o vigia não roda até ele ligar de novo.
+- Esta cópia do GitHub NÃO contém as chaves .key das TVs. Preserve as chaves
+  já instaladas em ProgramData\VigiaTVLaJuana. Em um computador novo,
+  use as chaves entregues privadamente ou autorize o pareamento local.
+- Se um dia o IP de alguma TV mudar no roteador, avise para ajustar no
+  script.
+- É só um arquivo PowerShell, sem nenhum programa extra instalado no
+  computador.

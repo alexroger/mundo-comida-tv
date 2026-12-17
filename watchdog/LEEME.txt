@@ -1,0 +1,64 @@
+VIGÍA DE LAS TV LG DE LA JUANA
+==============================
+
+QUÉ ES
+------
+Un programita pequeño que vigila las dos TV de la sala (192.168.1.62
+y 192.168.1.85). Si alguna se apaga y se enciende de nuevo (mando o
+enchufe) y la app "Mundo Comida TV" no se abre sola, él la abre por
+vos, en pocos segundos. Funciona siempre, aunque nadie esté conectado
+en este ordenador.
+
+NO toca nada de tu sistema de gestión de pedidos. Solo se comunica con
+las dos TV por la red.
+
+CÓMO INSTALAR (una sola vez, ~1 minuto)
+----------------------------------------
+1. Copiá esta carpeta entera (POS-Watchdog) a este ordenador, por
+   ejemplo a C:\POS-Watchdog.
+2. Dentro de la carpeta, hacé clic derecho en "instalar.cmd" y elegí
+   "Ejecutar como administrador".
+3. Listo. Va a aparecer "Instalado!" en pantalla. Podés cerrar la
+   ventana.
+
+Esto registra una tarea de Windows llamada "VigiaTVLaJuana" que:
+  - se ejecuta sola cada vez que se enciende el ordenador, aunque
+    nadie haya iniciado sesión;
+  - queda funcionando en segundo plano para siempre, sin ninguna
+    ventana visible;
+  - no tiene el límite de 3 días que Windows impone normalmente;
+  - si se traba por cualquier motivo, el propio Windows la reinicia
+    sola.
+No se usa ni se guarda ninguna contraseña tuya para esto.
+
+CÓMO COMPROBAR SI ESTÁ FUNCIONANDO
+------------------------------------
+Abrí el archivo "watchdog-ssap.log" en esta misma carpeta (con el
+bloc de notas). Va mostrando, cada 15 segundos, lo que está
+comprobando en las dos TV.
+
+ACTUALIZACIONES AUTOMÁTICAS
+----------------------------
+Al encenderse y cada 6 horas, el vigía busca una versión nueva en GitHub
+(archivo vigia-latest.json del proyecto mundo-comida-tv) y se actualiza
+solo. Solo acepta versiones firmadas con la clave que está en el PC del
+dueño; cualquier archivo modificado por otra persona se ignora. No hace
+falta hacer nada aquí en el terminal.
+
+CÓMO DESINSTALAR, SI HACE FALTA
+----------------------------------
+Abrí PowerShell como Administrador y ejecutá:
+    Unregister-ScheduledTask -TaskName "VigiaTVLaJuana" -Confirm:$false
+
+IMPORTANTE
+----------
+- Este ordenador tiene que quedar encendido para que el vigía
+  funcione. Si también se apaga, el vigía no corre hasta que se
+  encienda de nuevo.
+- Esta copia de GitHub NO contiene las claves .key de las TV. Conserva las
+  claves instaladas en ProgramData\VigiaTVLaJuana. En un equipo nuevo,
+  usa las claves entregadas de forma privada o autoriza la conexión local.
+- Si algún día cambia la IP de alguna TV en el router, avisá para
+  ajustarlo en el script.
+- Es solo un archivo de PowerShell, sin ningún programa extra
+  instalado en el ordenador.
