@@ -362,7 +362,7 @@ function playback(root,p,lookup,fail=()=>{},visible=()=>{}){
     if(done||!alive)return
     done=true;clearTimeout(timeout);delays.delete(timeout)
     const code=node.error?.code
-    fail(m.name+(code===3?' · Error de decodificación':code?' · Error '+code:typeof reason==='string'?' · '+reason:''))
+    fail(m.name+(code===3?' · Error de decodificación':code===4?' · Formato u origen no compatible (4)':code===2?' · Error de red (2)':code?' · Error '+code:typeof reason==='string'?' · '+reason:reason?.message?' · '+String(reason.message).slice(0,60):''),m)
     if(node!==current)release(node)
     else if(video)holdFrame()
     count++
@@ -381,6 +381,7 @@ function playback(root,p,lookup,fail=()=>{},visible=()=>{}){
    node.style.objectFit=z.fill?'cover':'contain';node.onerror=failed
    timeout=later(failed,45000)
    if(video){
+    if(m.crossOrigin)node.crossOrigin=m.crossOrigin
     activeVideos.add(node)
     node.muted=true;node.playsInline=true;node.preload='auto';node.autoplay=true
     node.loop=!!z.loop&&z.items.length===1

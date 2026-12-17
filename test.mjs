@@ -719,3 +719,41 @@ test('Un MP4 cuya descarga completa falla se obtiene mediante rangos pequeños, 
  assert.match(urls.get(item.id),/^blob:/)
  URL.revokeObjectURL(urls.get(item.id))
 })
+
+test('LG recibe URL de vídeo HTTP compatible y los demás reproductores conservan la copia blob',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'mc-lg-source-')),handle=application({dir,password:randomBytes(18).toString('hex')})
+ try{
+  const js=script(await (await handle(new Request('https://gestiontv.bebyte.net/tv'))).text())
+  const select=vm.runInNewContext(js.slice(0,js.lastIndexOf('sync()'))+';playerMediaSource',{
+   document:{getElementById:()=>({})},window:{},URL,navigator:{userAgent:'Mozilla/5.0 (Web0S; Linux/SmartTV)'},location:{origin:'https://gestiontv.bebyte.net'}
+  })
+  const media={id:'uvideo123',url:'/media/uvideo123',type:'video'}
+  const urls=new Map([[media.id,'blob:cache']])
+  assert.equal(select(media,urls,'local'),'https://gestiontv.bebyte.net/media/uvideo123?mc-local=1')
+  assert.equal(select(media,urls,'network'),'/media/uvideo123')
+  assert.equal(select({...media,type:'image'},urls,'local'),'blob:cache')
+ }finally{handle.close();rmSync(dir,{recursive:true,force:true})}
+})
+
+test('El worker sirve rangos MP4 del manifiesto local sin conexión y no expone archivos ajenos',async()=>{
+ const site='https://gestiontv.bebyte.net',video=site+'/media/uvideo123',other=site+'/media/uvideo999'
+ const content=Buffer.from('0123456789')
+ const handlers={},self={location:{origin:site},addEventListener:(k,f)=>handlers[k]=f}
+ const files=new Map([['/tv/local-plan',Response.json({binding:'paired',media:[{id:'uvideo123',url:'/media/uvideo123',type:'video'}]})],[video,new Response(content,{headers:{'Content-Type':'video/mp4','X-Mundo-Bytes':'10'}})],[other,new Response('other',{headers:{'Content-Type':'video/mp4'}})]])
+ const env={self,caches:{open:async()=>({match:async k=>files.get(k)?.clone()})},URL,Response,Headers,AbortController,setTimeout,clearTimeout,fetch:async()=>new Response('network',{status:403})}
+ vm.runInNewContext(readFileSync('public/tv-worker.js','utf8'),env)
+ async function simulate(url,range){
+  let result
+  handlers.fetch({request:new Request(url,{headers:range?{range}:{}}),respondWith:v=>result=v})
+  return await result
+ }
+ for(const [range,expected,body] of [['bytes=2-5','bytes 2-5/10','2345'],['bytes=8-','bytes 8-9/10','89'],['bytes=-3','bytes 7-9/10','789']]){
+  const r=await simulate(video+'?mc-local=1',range)
+  assert.equal(r.status,206);assert.equal(r.headers.get('Content-Range'),expected);assert.equal(await r.text(),body)
+ }
+ const full=await simulate(video+'?mc-local=1')
+ assert.equal(full.status,200);assert.equal(await full.text(),'0123456789')
+ assert.equal((await simulate(video+'?mc-local=1','bytes=10-11')).status,416)
+ assert.equal((await simulate(other+'?mc-local=1','bytes=0-1')).status,403)
+ assert.equal(await simulate(video,'bytes=0-1'),undefined)
+})
