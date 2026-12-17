@@ -99,3 +99,13 @@ Pulsa la miniatura para ver la imagen o reproducir el vídeo original con los co
 Cada zona con un único vídeo en bucle reutiliza el reproductor. Entre vídeos consecutivos se conserva una imagen fija durante el cambio cuando el dispositivo permite capturarla. En equipos con Web Crypto y Blob.arrayBuffer se comprueban los vídeos en bloques de 2 MiB al preparar la lista y al leer la copia local. Una copia que no coincide se vuelve a solicitar con conexión. La comprobación de bytes no detecta problemas del códec ni errores visuales del decodificador.
 
 El mando indica las dimensiones del vídeo y, si el navegador facilita el dato, los fotogramas perdidos. Para investigar una imagen dañada, anota el archivo, el segundo del fallo y si ocurre también al reproducir el original descargado.
+
+### LG: aviso de conexión de un dispositivo móvil
+
+La autorización del sistema LG y el vínculo de seis cifras de Mundo Comida son independientes. El reproductor consulta al servidor por HTTPS y no abre conexiones SSAP a la TV. El IPK abre la URL del reproductor y no registra mandos móviles. Si la emisión continúa detrás del aviso de LG, investiga primero el ordenador, controlador o automatización externa que intenta conectarse a la TV.
+
+1. Deja ambas emisiones abiertas y pausa temporalmente solo la automatización que lanza la app. Observa si los avisos desaparecen durante dos minutos. No apruebes dispositivos desconocidos.
+2. Si se confirma el origen, conserva las credenciales de autorización por TV en esa herramienta y evita las solicitudes de registro repetitivas. Ejecuta el lanzamiento solo cuando sea necesario. Un equipo con la CLI oficial de LG y la TV configurada previamente en Developer Mode puede consultar `ares-launch --device ALIAS --running` y abrir el paquete instalado mediante `ares-launch --device ALIAS es.mundocomida.pantallas`. Sustituye ALIAS por el nombre configurado. No requiere volver a instalar el IPK.
+3. Comprueba el encendido desde espera, el arranque tras apagar y volver a encender, y dos minutos de reproducción sin avisos en ambas TV. Si siguen apareciendo, identifica el origen de las conexiones en la red local.
+
+Referencia: https://webostv.developer.lge.com/develop/tools/webos-tv-cli-dev-guide

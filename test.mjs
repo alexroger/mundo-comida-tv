@@ -450,6 +450,8 @@ test('Locales ofrece cuatro guías, vídeos y diálogos con nombres escapados',(
  check(main.innerHTML)
  assert.match(main.innerHTML,/Sustituir/);assert.match(main.innerHTML,/Descargar WGT/)
  for(let i=0;i<4;i++){guide(i);check(modal.innerHTML);assert.ok(modal.innerHTML.includes('youtube.com/watch?v='));assert.match(modal.innerHTML,/Vincular con la oficina central/)}
+ guide(2);assert.match(modal.innerHTML,/Aviso repetido de conexión de un dispositivo móvil/);assert.match(modal.innerHTML,/ares-launch --device LA_JUANA_1 --running/);assert.match(modal.innerHTML,/No borres el vínculo/)
+ guide(0);assert.doesNotMatch(modal.innerHTML,/Aviso repetido de conexión de un dispositivo móvil/)
  for(const show of [()=>placeBox(),()=>placeBox(1),()=>removePlaceBox(1),()=>addTVBox(1),()=>removeTVBox('s2'),()=>replaceBox('s0'),()=>settings('s2'),()=>pair('s2')]){show();check(modal.innerHTML)}
  assert.equal($('#target').value,'s2')
  db.tvs=[];db.places=[];render();assert.match(main.innerHTML,/primer establecimiento/)
